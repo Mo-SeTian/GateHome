@@ -1,6 +1,6 @@
 <template>
-  <div class="report-page animate-fade-in">
-    <header class="report-heading">
+  <div class="report-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>SunPanel 浏览器首页</h1>
       <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload">
         刷新配置
@@ -12,7 +12,13 @@
       当前启动器不支持 SunPanel 持久化，请先升级启动器。
     </p>
     <SpotlightCard v-if="draft" class="report-panel home-config">
-      <h2>首页服务</h2>
+      <div v-if="embedded" class="panel-head-row">
+        <h2>首页服务</h2>
+        <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload">
+          刷新配置
+        </button>
+      </div>
+      <h2 v-else>首页服务</h2>
       <form class="sunpanel-form" @submit.prevent="save">
         <label class="toggle-row">
           <span>启用首页服务</span>
@@ -150,6 +156,9 @@ import { sunPanelLaunchURL } from '@/api/sunpanel'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
+defineProps({
+  embedded: { type: Boolean, default: false }
+})
 const { gatewayConfig, gatewayStatus, isSavingConfig, refreshConfig, refreshStatus, saveConfig } =
   useGatewayStatus()
 const toast = useToast(),

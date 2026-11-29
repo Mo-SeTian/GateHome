@@ -126,7 +126,7 @@
                 <router-link
                   v-if="route(row.id)"
                   class="btn btn-ghost btn-sm"
-                  :to="{ path: '/statistics', query: { rule: routeKey(route(row.id)) } }"
+                  :to="{ path: '/logs/statistics', query: { rule: routeKey(route(row.id)) } }"
                 >
                   访问统计
                 </router-link>
@@ -164,7 +164,7 @@ const form = ref({ source: requestedSource(), protocol: '', rule: requestedRule(
   applied = shallowRef({ ...form.value })
 const statsLinkTo = computed(() => {
   const matched = route(form.value.rule)
-  return matched ? { path: '/statistics', query: { rule: routeKey(matched) } } : { path: '/statistics' }
+  return matched ? { path: '/logs/statistics', query: { rule: routeKey(matched) } } : { path: '/logs/statistics' }
 })
 const data = shallowRef(null),
   loading = ref(false),

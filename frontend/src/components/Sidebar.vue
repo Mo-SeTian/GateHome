@@ -30,24 +30,19 @@
       </div>
 
       <nav class="sidebar-nav" aria-label="主导航">
-        <div v-for="(group, index) in groups" :key="group.label" class="nav-group">
-          <button type="button" class="nav-section-title" :class="{ 'section-active': group === activeGroup }"
-            :aria-expanded="isGroupOpen(group.label)" :aria-controls="'nav-group-' + index" @click="toggleGroup(group.label)">
-            <component :is="group.icon" :size="16" /><span>{{ group.label }}</span><ChevronDown :size="15" class="section-chevron" />
-          </button>
-          <div v-show="isGroupOpen(group.label)" :id="'nav-group-' + index">
-            <router-link v-for="[path, label, icon] in group.items" :key="path" :to="path" class="nav-link"
-              :class="{ active: path === activeNav.path }"
-              :aria-current="path === activeNav.path ? (activeNav.exact ? 'page' : 'location') : undefined"
-              :aria-label="path === '/routes' && certificatesExpiring ? `网关接入，${certificatesExpiring} 张 SSL 证书即将到期或已过期` : undefined"
-              @click="closeSidebar">
-              <component :is="icon" :size="14" class="nav-icon" />
-              <span class="nav-text">{{ label }}</span>
-              <span v-if="path === '/routes' && certificatesExpiring" class="nav-badge" title="30 天内到期或已过期">{{ certificatesExpiring }}</span>
-              <span v-if="path === '/runtime' && unreadCount" class="nav-badge">{{ unreadCount }}</span>
-            </router-link>
-          </div>
-        </div>
+        <template v-for="(items, index) in sections" :key="index">
+          <div v-if="index > 0" class="nav-divider" role="separator" aria-hidden="true" />
+          <router-link v-for="[path, label, icon] in items" :key="path" :to="path" class="nav-link"
+            :class="{ active: path === activeNav.path }"
+            :aria-current="path === activeNav.path ? (activeNav.exact ? 'page' : 'location') : undefined"
+            :aria-label="path === '/routes' && certificatesExpiring ? `网关接入，${certificatesExpiring} 张 SSL 证书即将到期或已过期` : undefined"
+            @click="closeSidebar">
+            <component :is="icon" :size="15" class="nav-icon" />
+            <span class="nav-text">{{ label }}</span>
+            <span v-if="path === '/routes' && certificatesExpiring" class="nav-badge" title="30 天内到期或已过期">{{ certificatesExpiring }}</span>
+            <span v-if="path === '/runtime' && unreadCount" class="nav-badge">{{ unreadCount }}</span>
+          </router-link>
+        </template>
       </nav>
     </aside>
   </div>
@@ -57,70 +52,46 @@
 import { useToast } from '@/composables/useToast'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { 
-  House, GitFork, X, ChevronDown, Sparkles, LayoutDashboard, Network, Compass, Images,
-  ShieldAlert, ScrollText,
-  BarChart3, Activity, Settings
+import {
+  House, GitFork, X, LayoutDashboard, Network, Compass,
+  ShieldAlert, ScrollText, Activity, Settings
 } from 'lucide-vue-next'
 import { useAppStore } from '@/composables/useAppStore'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
 
 const route = useRoute()
-const groups = [
-  { label: '工作台', icon: LayoutDashboard, items: [
-    ['/overview', '概览', LayoutDashboard], ['/sunpanel', '浏览器首页', Compass], ['/icons', '图标库', Images]
-  ] },
-  { label: '网关与安全', icon: Network, items: [
-    ['/routes', '网关接入', Network], ['/access', '访问安全', ShieldAlert],
-    ['/remote-home', '远程回家', House], ['/mihomo', '代理分流', GitFork]
-  ] },
-  { label: '监控与日志', icon: Activity, items: [
+const sections = [
+  [
+    ['/overview', '概览', LayoutDashboard],
+    ['/sunpanel', '导航与图标', Compass]
+  ],
+  [
+    ['/routes', '网关接入', Network],
+    ['/access', '访问安全', ShieldAlert],
+    ['/remote-home', '远程回家', House],
+    ['/mihomo', '代理分流', GitFork]
+  ],
+  [
     ['/runtime', '状态与告警', Activity],
-    ['/logs', '日志与拦截', ScrollText], ['/statistics', '数据统计', BarChart3]
-  ] },
-  { label: '系统维护', icon: Settings, items: [
-    ['/assistant', 'AI 与集成', Sparkles], ['/settings', '系统设置', Settings]
-  ] }
+    ['/logs', '日志与统计', ScrollText]
+  ],
+  [
+    ['/settings', '系统设置', Settings]
+  ]
 ]
-const groupPreferenceKey = 'gh_sidebar_expanded_groups'
-function readExpandedGroups() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(groupPreferenceKey) || '[]')
-    if (Array.isArray(saved)) return new Set(groups.map(group => group.label).filter(label => saved.includes(label)))
-  } catch {}
-  return new Set()
-}
-const expandedGroups = ref(readExpandedGroups())
-const collapsedActiveGroup = ref('')
+
 const activeNav = computed(() => {
   const current = route.matched.at(-1)?.aliasOf?.path ?? route.path
   let path = ''
-  let group
-  for (const item of groups) {
-    for (const [target] of item.items) {
+  for (const items of sections) {
+    for (const [target] of items) {
       if ((current === target || current.startsWith(target + '/')) && target.length > path.length) {
         path = target
-        group = item
       }
     }
   }
-  return { group, path, exact: path === current }
+  return { path, exact: path === current }
 })
-const activeGroup = computed(() => activeNav.value.group)
-function isGroupOpen(label) {
-  return expandedGroups.value.has(label) ||
-    (activeGroup.value?.label === label && collapsedActiveGroup.value !== label)
-}
-function toggleGroup(label) {
-  if (isGroupOpen(label)) {
-    expandedGroups.value.delete(label)
-    if (activeGroup.value?.label === label) collapsedActiveGroup.value = label
-  } else {
-    expandedGroups.value.add(label)
-    if (collapsedActiveGroup.value === label) collapsedActiveGroup.value = ''
-  }
-  try { localStorage.setItem(groupPreferenceKey, JSON.stringify([...expandedGroups.value])) } catch {}
-}
 
 const { unreadCount } = useToast()
 const { isSidebarOpen, closeSidebar } = useAppStore()
@@ -133,10 +104,7 @@ const onLayoutChange = ({ matches }) => {
 }
 onMounted(() => mobileLayout.addEventListener('change', onLayoutChange))
 onUnmounted(() => mobileLayout.removeEventListener('change', onLayoutChange))
-watch(() => route.path, () => {
-  collapsedActiveGroup.value = ''
-  closeSidebar()
-})
+watch(() => route.path, closeSidebar)
 watch(isSidebarOpen, open => {
   if (open) requestAnimationFrame(() => {
     if (isSidebarOpen.value) closeButton.value?.focus({ preventScroll: true })
@@ -226,36 +194,19 @@ const certificatesExpiring = computed(() => (gatewayStatus.value?.certificates ?
 .sidebar-nav {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 12px 16px;
+  padding: 12px 12px 16px;
 }
-.nav-group {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
+.nav-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 8px 6px;
 }
-.nav-section-title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  background: transparent;
-  border: 0;
-  text-align: left;
-  padding: 9px 10px;
-  color: var(--ink-secondary);
-  font-size: 13px;
-  font-weight: 650;
-  cursor: pointer;
-  user-select: none;
-}
-.nav-section-title:hover, .section-active { color: var(--ink); }
-.section-chevron { margin-left: auto; color: var(--muted); transform: rotate(-90deg); }
-.nav-section-title[aria-expanded="true"] .section-chevron { transform: none; }
 .nav-link {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 10px 7px 25px;
-  min-height: 33px;
+  padding: 8px 12px;
+  min-height: 36px;
   border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: 13px;
@@ -284,8 +235,8 @@ const certificatesExpiring = computed(() => (gatewayStatus.value?.certificates ?
 }
 
 .nav-icon {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   color: var(--faint);
   transition: color 0.2s ease;
   flex-shrink: 0;
@@ -351,7 +302,7 @@ const certificatesExpiring = computed(() => (gatewayStatus.value?.certificates ?
     color: var(--ink);
     background: rgba(148, 163, 184, 0.12);
   }
-  .nav-link, .nav-section-title {
+  .nav-link {
     min-height: 44px;
   }
 }

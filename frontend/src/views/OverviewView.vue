@@ -129,7 +129,7 @@
         <template v-else-if="id === 'requests'"
           ><div class="metric-value">{{ count(gatewayStatus?.requests) }}</div>
           <p class="report-note">本次启动后的业务请求；失败 {{ count(gatewayStatus?.failures) }}</p>
-          <RouterLink class="report-note" to="/statistics"
+          <RouterLink class="report-note" to="/logs/statistics"
             >24 小时保留记录 {{ count(access?.total) }} 次 · {{ count(regions.unique_ips) }} 个来源
             IP</RouterLink
           ></template

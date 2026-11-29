@@ -305,8 +305,9 @@ try {
   }
   const routeMeta = {
     overview: ['概览 · GateHome', ['系统概览']],
-    sunpanel: ['浏览器首页 · GateHome', ['SunPanel 浏览器首页']],
-    icons: ['图标库 · GateHome', ['图标库']],
+    sunpanel: ['导航与图标 · GateHome', ['导航与图标']],
+    'sunpanel/icons': ['图标库 · GateHome', ['导航与图标']],
+    icons: ['图标库 · GateHome', ['导航与图标']],
     routes: ['网关接入 · GateHome', ['网关接入']],
     forwards: ['端口转发 · GateHome', ['网关接入']],
     'routes/forwards': ['端口转发 · GateHome', ['网关接入']],
@@ -320,32 +321,36 @@ try {
     firewall: ['访问安全 · GateHome', ['访问安全']],
     subscriptions: ['IP 规则订阅 · GateHome', ['访问安全']],
     'access/subscriptions': ['IP 规则订阅 · GateHome', ['访问安全']],
-    'ip-blocks': ['IP 拦截名单 · GateHome', ['日志与拦截', 'IP 拦截名单']],
-    'firewall-logs': ['防火墙拦截记录 · GateHome', ['日志与拦截', '防火墙拦截']],
+    'ip-blocks': ['IP 拦截名单 · GateHome', ['日志与统计']],
+    'firewall-logs': ['防火墙拦截记录 · GateHome', ['日志与统计']],
     runtime: ['状态与告警 · GateHome', ['状态与告警']],
     notifications: ['通知记录 · GateHome', ['状态与告警']],
     'runtime/notifications': ['通知记录 · GateHome', ['状态与告警']],
     'runtime/push': ['故障推送 · GateHome', ['状态与告警']],
-    logs: ['日志与拦截 · GateHome', ['日志与拦截']],
-    'logs/firewall': ['防火墙拦截记录 · GateHome', ['日志与拦截', '防火墙拦截']],
-    'logs/ip-blocks': ['IP 拦截名单 · GateHome', ['日志与拦截', 'IP 拦截名单']],
-    'logs/system': ['系统日志 · GateHome', ['日志与拦截', '系统日志']],
-    statistics: ['数据统计 · GateHome', ['数据统计', '访问统计']],
-    'statistics/traffic': ['流量统计 · GateHome', ['数据统计', '流量统计']],
-    traffic: ['流量统计 · GateHome', ['数据统计', '流量统计']],
-    assistant: ['AI 与集成 · GateHome', ['AI 与集成']],
-    'assistant/settings': ['模型接入点 · GateHome', ['AI 与集成']],
-    'assistant/mcp': ['MCP 授权 · GateHome', ['AI 与集成']],
-    mcp: ['MCP 授权 · GateHome', ['AI 与集成']],
+    logs: ['日志与统计 · GateHome', ['日志与统计']],
+    'logs/firewall': ['防火墙拦截记录 · GateHome', ['日志与统计']],
+    'logs/ip-blocks': ['IP 拦截名单 · GateHome', ['日志与统计']],
+    'logs/system': ['系统日志 · GateHome', ['日志与统计']],
+    'logs/statistics': ['访问统计 · GateHome', ['日志与统计']],
+    'logs/traffic': ['流量统计 · GateHome', ['日志与统计']],
+    statistics: ['访问统计 · GateHome', ['日志与统计']],
+    'statistics/traffic': ['流量统计 · GateHome', ['日志与统计']],
+    traffic: ['流量统计 · GateHome', ['日志与统计']],
+    assistant: ['网关助手 · GateHome', ['网关助手']],
+    'assistant/settings': ['AI 与 MCP · GateHome', ['系统设置']],
+    'assistant/mcp': ['AI 与 MCP · GateHome', ['系统设置']],
+    mcp: ['AI 与 MCP · GateHome', ['系统设置']],
     updates: ['更新 · GateHome', ['系统设置']],
     backups: ['备份与恢复 · GateHome', ['系统设置']],
     settings: ['系统设置 · GateHome', ['系统设置']],
     'settings/backups': ['备份与恢复 · GateHome', ['系统设置']],
     'settings/updates': ['更新 · GateHome', ['系统设置']],
+    'settings/ai': ['AI 与 MCP · GateHome', ['系统设置']],
     'settings/exposure': ['入口暴露总览 · GateHome', ['入口暴露总览']],
     'settings/security': ['账号安全 · GateHome', ['账号安全']]
   }
   const redirectTargets = {
+    icons: 'sunpanel/icons',
     forwards: 'routes/forwards',
     ddns: 'routes/ddns',
     certificates: 'routes/certificates',
@@ -353,8 +358,12 @@ try {
     notifications: 'runtime/notifications',
     'firewall-logs': 'logs/firewall',
     'ip-blocks': 'logs/ip-blocks',
-    traffic: 'statistics/traffic',
-    mcp: 'assistant/mcp',
+    statistics: 'logs/statistics',
+    'statistics/traffic': 'logs/traffic',
+    traffic: 'logs/traffic',
+    'assistant/settings': 'settings/ai',
+    'assistant/mcp': 'settings/ai',
+    mcp: 'settings/ai',
     backups: 'settings/backups',
     updates: 'settings/updates'
   }
@@ -363,15 +372,25 @@ try {
     const expectedHash = '#/' + targetName
     const [expectedTitle, expectedHeadings] = routeMeta[name] ?? routeMeta[targetName] ?? []
     await page.goto(origin + '/console/#/' + name)
-    await page.waitForFunction(({ expectedHash, expectedTitle, expectedHeadings }) => {
-      if (window.location.hash !== expectedHash) return false
-      if (expectedTitle && document.title !== expectedTitle) return false
-      const viewport = document.querySelector('.page-viewport')
-      if (!viewport || viewport.querySelector('.page-fade-leave-active')) return false
-      const heading = viewport.querySelector('h1')?.textContent?.trim()
-      if (!heading) return false
-      return !expectedHeadings || expectedHeadings.includes(heading)
-    }, { expectedHash, expectedTitle, expectedHeadings })
+    try {
+      await page.waitForFunction(({ expectedHash, expectedTitle, expectedHeadings }) => {
+        if (window.location.hash !== expectedHash) return false
+        if (expectedTitle && document.title !== expectedTitle) return false
+        const viewport = document.querySelector('.page-viewport')
+        if (!viewport || viewport.querySelector('.page-fade-leave-active')) return false
+        const heading = viewport.querySelector('h1')?.textContent?.trim()
+        if (!heading) return false
+        return !expectedHeadings || expectedHeadings.includes(heading)
+      }, { expectedHash, expectedTitle, expectedHeadings })
+    } catch (err) {
+      const actual = await page.evaluate(() => ({
+        hash: window.location.hash,
+        title: document.title,
+        h1: document.querySelector('.page-viewport h1')?.textContent?.trim(),
+        leaving: Boolean(document.querySelector('.page-viewport .page-fade-leave-active'))
+      }))
+      throw new Error(`route(${name}) failed expecting ${expectedHash}/${expectedTitle}/${JSON.stringify(expectedHeadings)}, got ${JSON.stringify(actual)}: ${err.message}`)
+    }
   }
   async function closeEditor() {
     await dialog().getByRole('button', { name: /关闭/ }).first().click()
@@ -1261,6 +1280,8 @@ try {
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const canonicalSidebar = {
+    'sunpanel/icons': 'sunpanel',
+    icons: 'sunpanel',
     forwards: 'routes',
     'routes/forwards': 'routes',
     ddns: 'routes',
@@ -1276,30 +1297,37 @@ try {
     'logs/firewall': 'logs',
     'logs/ip-blocks': 'logs',
     'logs/system': 'logs',
+    'logs/statistics': 'logs',
+    'logs/traffic': 'logs',
     'ip-blocks': 'logs',
-    traffic: 'statistics',
-    'statistics/traffic': 'statistics',
-    'assistant/settings': 'assistant',
-    'assistant/mcp': 'assistant',
-    mcp: 'assistant',
+    statistics: 'logs',
+    'statistics/traffic': 'logs',
+    traffic: 'logs',
+    'assistant/settings': 'settings',
+    'assistant/mcp': 'settings',
+    mcp: 'settings',
     'settings/backups': 'settings',
     'settings/updates': 'settings',
+    'settings/ai': 'settings',
     backups: 'settings',
     updates: 'settings'
   }
   for (const view of [
-    'overview', 'routes', 'routes/forwards', 'routes/ddns', 'routes/certificates',
-    'forwards', 'sunpanel', 'ddns', 'certificates', 'subscriptions', 'access', 'access/subscriptions',
+    'overview', 'sunpanel', 'sunpanel/icons', 'icons',
+    'routes', 'routes/forwards', 'routes/ddns', 'routes/certificates',
+    'forwards', 'ddns', 'certificates', 'subscriptions', 'access', 'access/subscriptions',
     'runtime', 'notifications', 'runtime/notifications', 'runtime/push',
-    'firewall-logs', 'logs', 'logs/firewall', 'logs/ip-blocks', 'logs/system', 'ip-blocks',
-    'statistics', 'statistics/traffic', 'traffic',
-    'assistant', 'assistant/settings', 'assistant/mcp', 'mcp',
-    'updates', 'backups', 'settings', 'settings/backups', 'settings/updates'
+    'firewall-logs', 'logs', 'logs/firewall', 'logs/ip-blocks', 'logs/system', 'logs/statistics', 'logs/traffic',
+    'ip-blocks', 'statistics', 'statistics/traffic', 'traffic',
+    'assistant/settings', 'assistant/mcp', 'mcp',
+    'updates', 'backups', 'settings', 'settings/backups', 'settings/updates', 'settings/ai'
   ]) {
     await route(view)
     const expectedSidebar = canonicalSidebar[view] || view
     await page.waitForFunction(target => document.querySelector('.sidebar-nav a.active')?.hash === '#/' + target, expectedSidebar)
   }
+  await route('assistant')
+  assert.equal(await page.locator('.sidebar-nav a.active').count(), 0)
   for (const [view, field] of [['logs', '请求方法'], ['logs/firewall', '检测引擎'], ['firewall-logs', '检测引擎']]) {
     await route(view)
     const explorer = page.locator('.log-explorer')
@@ -1371,18 +1399,23 @@ try {
   ))
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
-    await route('statistics')
+    await route('sunpanel')
     await settleAnimations()
-    const statTabs = page.locator('.statistics-hub .hub-tabs')
-    const statBefore = await statTabs.boundingBox()
-    await statTabs.getByRole('tab', { name: '流量统计', exact: true }).click()
-    await page.waitForURL('**/#/statistics/traffic')
-    await settleAnimations()
-    const statAfter = await statTabs.boundingBox()
-    for (const k of ['x', 'y', 'width', 'height']) {
-      assert.ok(Math.abs(statBefore[k] - statAfter[k]) <= 1, `statistics .hub-tabs ${k} shifted at width=${width}: ${statBefore[k]} vs ${statAfter[k]}`)
+    const navTabs = page.locator('.nav-icons-hub .hub-tabs')
+    const navBefore = await navTabs.boundingBox()
+    for (const [tabName, expectedHash] of [
+      ['图标库', '#/sunpanel/icons'],
+      ['浏览器首页', '#/sunpanel']
+    ]) {
+      await navTabs.getByRole('tab', { name: tabName, exact: true }).click()
+      await page.waitForFunction(hash => window.location.hash === hash, expectedHash)
+      await settleAnimations()
+      const navAfter = await navTabs.boundingBox()
+      for (const k of ['x', 'y', 'width', 'height']) {
+        assert.ok(Math.abs(navBefore[k] - navAfter[k]) <= 1, `nav-icons .hub-tabs ${k} shifted at width=${width}: ${navBefore[k]} vs ${navAfter[k]}`)
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
     }
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `statistics/traffic overflow at width=${width}`)
 
     await route('logs')
     await settleAnimations()
@@ -1392,6 +1425,8 @@ try {
       ['防火墙拦截', '#/logs/firewall'],
       ['IP 拦截名单', '#/logs/ip-blocks'],
       ['系统日志', '#/logs/system'],
+      ['访问统计', '#/logs/statistics'],
+      ['流量统计', '#/logs/traffic'],
       ['反代访问', '#/logs']
     ]) {
       await logTabs.getByRole('tab', { name: tabName }).click()
@@ -1404,25 +1439,6 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
     }
 
-    await route('assistant')
-    await settleAnimations()
-    const aiTabs = page.locator('.ai-hub .hub-tabs')
-    const aiBefore = await aiTabs.boundingBox()
-    for (const [tabName, expectedHash] of [
-      ['模型接入点', '#/assistant/settings'],
-      ['MCP 授权', '#/assistant/mcp'],
-      ['网关助手', '#/assistant']
-    ]) {
-      await aiTabs.getByRole('tab', { name: tabName }).click()
-      await page.waitForFunction(hash => window.location.hash === hash, expectedHash)
-      await settleAnimations()
-      const aiAfter = await aiTabs.boundingBox()
-      for (const k of ['x', 'y', 'width', 'height']) {
-        assert.ok(Math.abs(aiBefore[k] - aiAfter[k]) <= 1, `ai .hub-tabs ${k} shifted at width=${width} (${tabName}): ${aiBefore[k]} vs ${aiAfter[k]}`)
-      }
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
-    }
-
     await route('settings')
     await settleAnimations()
     const settingsTabs = page.locator('.system-settings-hub .hub-tabs')
@@ -1430,6 +1446,7 @@ try {
     for (const [tabName, expectedHash] of [
       ['备份与恢复', '#/settings/backups'],
       ['更新', '#/settings/updates'],
+      ['AI 与 MCP', '#/settings/ai'],
       ['设置', '#/settings']
     ]) {
       await settingsTabs.getByRole('tab', { name: tabName, exact: true }).click()
@@ -1439,7 +1456,7 @@ try {
       for (const k of ['x', 'y', 'width', 'height']) {
         assert.ok(Math.abs(settingsBefore[k] - settingsAfter[k]) <= 1, `settings .hub-tabs ${k} shifted at width=${width} (${tabName}): ${settingsBefore[k]} vs ${settingsAfter[k]}`)
       }
-      assert.equal(await page.locator('.system-settings-hub .embedded-actions').count(), 0, `unexpected standalone .embedded-actions on ${expectedHash}`)
+      assert.equal(await page.locator('.system-settings-hub .embedded-actions').count(), expectedHash === '#/settings/ai' ? 1 : 0, `unexpected .embedded-actions count on ${expectedHash}`)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
     }
 
@@ -1501,10 +1518,10 @@ try {
     }
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
-  console.log('PASS fused hubs: GatewayAccess, Security, StatusAlerts, Statistics, Logs, AI, and SystemSettings keep 0px tab jitter and fit 320px/390px/1440px')
+  console.log('PASS fused hubs: NavIcons, GatewayAccess, Security, StatusAlerts, Logs (6 tabs), and SystemSettings (4 tabs) keep 0px tab jitter and fit 320px/390px/1440px')
   await page.getByRole('button', { name: '关闭此通知' }).evaluateAll(buttons => buttons.forEach(button => button.click()))
   await route('icons')
-  await page.locator('.icons-page h1').waitFor()
+  await page.locator('.icons-page').waitFor()
   const cards = page.locator('.icons-grid .icon-tile')
   const iconSearch = page.getByRole('searchbox', { name: '搜索图标' })
   await page.waitForFunction(() => document.querySelectorAll('.icons-grid .icon-tile').length === 72)
@@ -1875,23 +1892,18 @@ try {
   await route('routes')
   await page.getByRole('button', { name: '关闭此通知' }).evaluateAll(buttons => buttons.forEach(button => button.click()))
   const sidebarNav = page.getByRole('navigation', { name: '主导航' })
-  const expandedSidebarGroups = () => sidebarNav.locator('.nav-section-title[aria-expanded="true"]').allTextContents()
-  const monitoringGroup = sidebarNav.getByRole('button', { name: '监控与日志', exact: true })
-  assert.deepEqual(await expandedSidebarGroups(), ['网关与安全'])
-  await sidebarNav.getByRole('button', { name: '网关与安全', exact: true }).click()
-  assert.deepEqual(await expandedSidebarGroups(), [])
-  await route('forwards')
-  assert.deepEqual(await expandedSidebarGroups(), ['网关与安全'])
-  await monitoringGroup.click()
+  assert.equal(await sidebarNav.locator('.nav-section-title').count(), 0, 'collapsible group titles must be removed')
+  assert.equal(await sidebarNav.locator('.nav-divider').count(), 3, 'flat sidebar must render 3 lightweight dividers')
+  assert.equal(await sidebarNav.getByRole('link').count(), 9, 'flat sidebar must contain 9 links')
   await route('settings/security')
-  assert.deepEqual(await expandedSidebarGroups(), ['监控与日志', '系统维护'])
   assert.equal(await sidebarNav.getByRole('link', { name: '系统设置', exact: true }).getAttribute('aria-current'), 'location')
   await page.reload()
   await sidebarNav.getByRole('link', { name: '系统设置', exact: true }).waitFor()
-  assert.deepEqual(await expandedSidebarGroups(), ['监控与日志', '系统维护'])
-  await monitoringGroup.click()
+  await route('logs/statistics')
+  assert.equal(await sidebarNav.getByRole('link', { name: '日志与统计', exact: true }).getAttribute('aria-current'), 'location')
+  await route('sunpanel/icons')
+  assert.equal(await sidebarNav.getByRole('link', { name: '导航与图标', exact: true }).getAttribute('aria-current'), 'location')
   await route('firewall')
-  assert.deepEqual(await expandedSidebarGroups(), ['网关与安全'])
   assert.equal(await sidebarNav.getByRole('link', { name: '访问安全', exact: true }).getAttribute('aria-current'), 'page')
   await route('routes')
   await page.setViewportSize({ width: 390, height: 900 })
@@ -1906,7 +1918,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('.app-sidebar').classList.contains('mobile-open'))
   await page.setViewportSize({ width: 390, height: 900 })
   assert.equal(await sidebarTrigger.getAttribute('aria-expanded'), 'false')
-  console.log('PASS sidebar expansion: active group, persisted manual groups, nested settings, aliases, Escape and resize')
+  console.log('PASS flat sidebar navigation: 9 links, 3 dividers, aria-current page/location, aliases, Escape and resize')
 
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
@@ -1921,18 +1933,11 @@ try {
         const close = await page.getByRole('button', { name: '关闭侧边栏导航' }).boundingBox()
         assert.ok(close.width >= 44 && close.height >= 44)
       }
-      const groups = navigation.locator('.nav-group')
-      assert.equal(await groups.count(), 4)
-      const service = navigation.getByRole('button', { name: '网关与安全', exact: true })
-      await service.click()
-      assert.equal(await service.getAttribute('aria-expanded'), 'false')
-      for (const group of await groups.all()) {
-        const toggle = group.getByRole('button')
-        if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
-      }
-      assert.equal(await navigation.getByRole('link').count(), 12)
+      assert.equal(await navigation.locator('.nav-section-title').count(), 0)
+      assert.equal(await navigation.locator('.nav-divider').count(), 3)
+      assert.equal(await navigation.getByRole('link').count(), 9)
       if (width < 1024)
-        assert.ok(await navigation.locator('.nav-link, .nav-section-title').evaluateAll(controls => controls.every(control => control.getBoundingClientRect().height >= 44)))
+        assert.ok(await navigation.locator('.nav-link').evaluateAll(controls => controls.every(control => control.getBoundingClientRect().height >= 44)))
       if (theme === 'light') await page.waitForFunction(() => {
         const active = document.querySelector('.sidebar-nav .nav-link.active')
         return active && getComputedStyle(active).color !== 'rgb(255, 255, 255)'
@@ -1957,7 +1962,7 @@ try {
       }
     }
   }
-  console.log('PASS sidebar: both themes, 12 links in four collapsible groups and 44px mobile targets from 320px to 1440px')
+  console.log('PASS sidebar: both themes, flat 9 links with 3 dividers and 44px mobile targets from 320px to 1440px')
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const wireGuardSocket = createSocket('udp4')

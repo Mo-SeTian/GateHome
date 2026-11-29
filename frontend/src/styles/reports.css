@@ -102,6 +102,7 @@
 .hub-tabs-2 { grid-template-columns: repeat(2, minmax(108px, auto)); }
 .hub-tabs-3 { grid-template-columns: repeat(3, minmax(108px, auto)); }
 .hub-tabs-4 { grid-template-columns: repeat(4, minmax(104px, auto)); }
+.hub-tabs-6 { grid-template-columns: repeat(6, minmax(84px, auto)); }
 .hub-tab {
   display: inline-flex;
   align-items: center;
@@ -163,6 +164,17 @@
   flex-shrink: 0;
 }
 @media (max-width: 1100px) { .report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 820px) {
+  .hub-tabs.hub-tabs-6 {
+    display: flex;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    width: 100%;
+  }
+  .hub-tabs.hub-tabs-6::-webkit-scrollbar { display: none; }
+  .hub-tabs.hub-tabs-6 .hub-tab { flex: 0 0 auto; width: auto; padding: 6px 12px; }
+}
 @media (max-width: 640px) {
   .report-panel .report-heading,
   .ddns-card .report-heading {
@@ -184,6 +196,11 @@
     padding: 6px 8px;
     font-size: 12.5px;
     box-sizing: border-box;
+  }
+  .hub-tabs.hub-tabs-6 .hub-tab {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 6px 12px;
   }
   .report-form { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .report-form label { min-width: 0; width: 100%; }

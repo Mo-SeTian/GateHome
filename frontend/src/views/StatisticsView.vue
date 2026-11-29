@@ -305,7 +305,7 @@ const form = ref({ hours: '24', rule: requestedRule() }),
   applied = shallowRef({ ...form.value })
 const trafficLinkTo = computed(() => {
   const matched = gatewayConfig.value?.routes?.find(item => routeKey(item) === form.value.rule)
-  return matched ? { path: '/statistics/traffic', query: { rule: matched.id } } : { path: '/statistics/traffic' }
+  return matched ? { path: '/logs/traffic', query: { rule: matched.id } } : { path: '/logs/traffic' }
 })
 const data = shallowRef(null),
   loading = ref(false),

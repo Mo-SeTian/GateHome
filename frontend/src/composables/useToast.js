@@ -83,7 +83,7 @@ function detectPath(category) {
     case 'cert': return '/routes/certificates'
     case 'mihomo': return '/mihomo'
     case 'upstream': return '/runtime'
-    case 'mcp': return '/assistant/mcp'
+    case 'mcp': return '/settings/ai'
     default: return null
   }
 }

@@ -206,11 +206,11 @@ const pages = [
     keywords: ['网关接入', '反代', '路由', '域名', 'proxy', 'routes', 'upstream']
   },
   {
-    title: '图标库 (Icons)',
+    title: '导航与图标 · 图标库 (Icons)',
     subtitle: '管理内置、GitHub HD-Icons 导入与本地上传图标',
-    path: '/icons',
+    path: '/sunpanel/icons',
     icon: Images,
-    keywords: ['图标', 'logo', 'hd-icons', 'image', 'icons']
+    keywords: ['导航与图标', '图标', 'logo', 'hd-icons', 'image', 'icons']
   },
   {
     title: '网关接入 · 端口转发 (Forwards)',
@@ -228,11 +228,11 @@ const pages = [
     path: '/mihomo', icon: GitFork, keywords: ['mihomo', 'clash', '代理分流', '策略组', '订阅', '局域网代理']
   },
   {
-    title: '浏览器首页 (SunPanel)',
+    title: '导航与图标 · 浏览器首页 (SunPanel)',
     subtitle: '配置导航页联动与内外部服务卡片同步',
     path: '/sunpanel',
     icon: Compass,
-    keywords: ['导航', '主页', 'sunpanel', '面板']
+    keywords: ['导航与图标', '导航', '主页', 'sunpanel', '面板']
   },
   {
     title: '网关接入 · 动态域名 (DDNS)',
@@ -287,67 +287,60 @@ const pages = [
     keywords: ['状态与告警', '运行状态', '监控', 'cpu', '内存', '监听端口', '健康检查', 'runtime']
   },
   {
-    title: '防火墙拦截记录 (Firewall Logs)',
+    title: '日志与统计 · 防火墙拦截 (Firewall Logs)',
     subtitle: 'WAF 规则命中、来源拦截与限流审计日志',
     path: '/logs/firewall',
     icon: FileSearch,
-    keywords: ['拦截记录', 'waf日志', '攻击记录', '安全日志', '日志与拦截']
+    keywords: ['拦截记录', 'waf日志', '攻击记录', '安全日志', '日志与统计']
   },
   {
-    title: '日志与拦截 · 反代访问 (Logs)',
+    title: '日志与统计 · 反代访问 (Logs)',
     subtitle: '反向代理访问日志检索与多维筛选',
     path: '/logs',
     icon: ScrollText,
-    keywords: ['访问日志', '请求日志', 'access log', '排查', '日志与拦截']
+    keywords: ['访问日志', '请求日志', 'access log', '排查', '日志与统计']
   },
   {
-    title: 'IP 拦截名单 (IP Blocks)',
+    title: '日志与统计 · IP 拦截名单 (IP Blocks)',
     subtitle: '查看与解除自动冻结 IP 或手动添加封禁',
     path: '/logs/ip-blocks',
     icon: Ban,
-    keywords: ['封禁', '拉黑', '解封', '冻结', 'ip block', 'ban', '日志与拦截']
+    keywords: ['封禁', '拉黑', '解封', '冻结', 'ip block', 'ban', '日志与统计']
   },
   {
-    title: '系统日志 (System Logs)',
+    title: '日志与统计 · 系统日志 (System Logs)',
     subtitle: '系统任务、健康巡检、证书与 Geo 规则库更新日志',
     path: '/logs/system',
     icon: ScrollText,
-    keywords: ['系统日志', '任务日志', 'system log', '日志与拦截']
+    keywords: ['系统日志', '任务日志', 'system log', '日志与统计']
   },
   {
-    title: '数据统计 · 访问统计 (Statistics)',
+    title: '日志与统计 · 访问统计 (Statistics)',
     subtitle: '请求量趋势、状态码分布与热门反代服务排行',
-    path: '/statistics',
+    path: '/logs/statistics',
     icon: BarChart3,
-    keywords: ['统计', '数据统计', '访问统计', '报表', '请求数', '排行', 'analytics']
+    keywords: ['统计', '日志与统计', '访问统计', '报表', '请求数', '排行', 'analytics']
   },
   {
-    title: '数据统计 · 流量统计 (Traffic)',
+    title: '日志与统计 · 流量统计 (Traffic)',
     subtitle: '反代与端口转发上传下载速率及历史流量明细',
-    path: '/statistics/traffic',
+    path: '/logs/traffic',
     icon: Activity,
-    keywords: ['流量', '数据统计', '流量统计', '带宽', '网速', '上传', '下载', 'traffic']
+    keywords: ['流量', '日志与统计', '流量统计', '带宽', '网速', '上传', '下载', 'traffic']
   },
   {
-    title: 'AI 与集成 · 网关助手',
+    title: '网关助手 (Assistant)',
     subtitle: '查看网关状态、提出配置变更与查找设置',
     path: '/assistant',
     icon: Bot,
-    keywords: ['AI', 'AI 与集成', '聊天', '智能助手', '网关助手']
+    keywords: ['AI', '聊天', '智能助手', '网关助手']
   },
   {
-    title: 'AI 与集成 · 模型接入点',
-    subtitle: '配置并测试 OpenAI 兼容接口',
-    path: '/assistant/settings',
+    title: '系统设置 · AI 与 MCP 接入',
+    subtitle: '配置模型接入点、测试接口并管理 MCP 外部授权凭证',
+    path: '/settings/ai',
     icon: Settings,
-    keywords: ['AI', 'AI 与集成', '模型', 'API', '接入', '模型接入点']
-  },
-  {
-    title: 'AI 与集成 · MCP 授权',
-    subtitle: 'Model Context Protocol 接入凭证、权限范围与审计',
-    path: '/assistant/mcp',
-    icon: Bot,
-    keywords: ['ai', 'AI 与集成', 'mcp', 'claude', 'agent', '智能体', 'token', 'MCP 授权']
+    keywords: ['AI', '系统设置', '模型', 'API', '接入', '模型接入点', 'mcp', 'claude', 'agent', 'token', 'MCP 授权']
   },
   {
     title: '系统设置 · 设置 (Settings)',

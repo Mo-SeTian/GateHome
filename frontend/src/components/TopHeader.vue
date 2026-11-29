@@ -42,7 +42,7 @@
         <Search :size="18" aria-hidden="true" />
       </button>
 
-      <button v-if="!['Assistant', 'AssistantSettings'].includes(route.name)" class="icon-action-btn assistant-toggle"
+      <button v-if="route.name !== 'Assistant'" class="icon-action-btn assistant-toggle"
         type="button" title="网关助手" aria-label="网关助手" :aria-expanded="panelOpen" @click="panelOpen = !panelOpen">
         <Sparkles :size="17" /><span>网关助手</span>
       </button>

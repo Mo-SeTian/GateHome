@@ -2,10 +2,10 @@
   <div class="report-page logs-hub animate-fade-in">
     <header class="hub-header">
       <div class="hub-heading">
-        <h1>日志与拦截</h1>
-        <p>集中检索反代访问日志、防火墙拦截审计、实时 IP 冻结名单与系统运行日志</p>
+        <h1>日志与统计</h1>
+        <p>集中检索反代访问日志、防火墙拦截、IP 封禁名单、系统日志及访问与流量统计</p>
       </div>
-      <nav class="hub-tabs hub-tabs-4" role="tablist" aria-label="日志与拦截子页面">
+      <nav class="hub-tabs hub-tabs-6" role="tablist" aria-label="日志与统计子页面">
         <router-link
           to="/logs"
           role="tab"
@@ -43,6 +43,24 @@
         >
           系统日志
         </router-link>
+        <router-link
+          to="/logs/statistics"
+          role="tab"
+          :aria-selected="activeTab === 'statistics'"
+          class="hub-tab"
+          :class="{ active: activeTab === 'statistics' }"
+        >
+          访问统计
+        </router-link>
+        <router-link
+          to="/logs/traffic"
+          role="tab"
+          :aria-selected="activeTab === 'traffic'"
+          class="hub-tab"
+          :class="{ active: activeTab === 'traffic' }"
+        >
+          流量统计
+        </router-link>
       </nav>
     </header>
 
@@ -51,6 +69,8 @@
       embedded
       @count-change="activeFreezeCount = $event"
     />
+    <StatisticsView v-else-if="activeTab === 'statistics'" embedded />
+    <TrafficView v-else-if="activeTab === 'traffic'" embedded />
     <LogExplorer v-else :key="logScope" :scope="logScope" />
   </div>
 </template>
@@ -60,13 +80,15 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import LogExplorer from '@/components/LogExplorer.vue'
 import IpBlocksView from '@/views/IpBlocksView.vue'
+import StatisticsView from '@/views/StatisticsView.vue'
+import TrafficView from '@/views/TrafficView.vue'
 import { adminApi } from '@/api/admin'
 import '@/styles/reports.css'
 
 const route = useRoute()
 const activeTab = computed(() => {
   const tab = route.meta.logTab
-  if (tab === 'firewall' || tab === 'ip-blocks' || tab === 'system') return tab
+  if (tab === 'firewall' || tab === 'ip-blocks' || tab === 'system' || tab === 'statistics' || tab === 'traffic') return tab
   return 'access'
 })
 const logScope = computed(() => {

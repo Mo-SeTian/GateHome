@@ -1,6 +1,6 @@
 <template>
   <div class="icons-page">
-    <header class="report-heading">
+    <header v-if="!embedded" class="report-heading">
       <h1>图标库</h1>
       <div class="icons-actions">
         <button class="btn btn-secondary" type="button" @click="openImport"><Github :size="15" />从 GitHub 导入</button>
@@ -8,6 +8,13 @@
         <button class="btn btn-primary" type="button" @click="openUpload"><Upload :size="15" />上传本地图标</button>
       </div>
     </header>
+    <div v-else class="icons-embedded-bar">
+      <div class="icons-actions">
+        <button class="btn btn-secondary" type="button" @click="openImport"><Github :size="15" />从 GitHub 导入</button>
+        <button class="btn btn-secondary" type="button" @click="openLinkImport"><Link2 :size="15" />通过链接导入</button>
+        <button class="btn btn-primary" type="button" @click="openUpload"><Upload :size="15" />上传本地图标</button>
+      </div>
+    </div>
 
     <div v-if="statsError" class="icon-error" role="alert">{{ statsError }}</div>
     <div v-if="job.state !== 'idle'" class="icons-job" role="status">
@@ -218,6 +225,10 @@ import { formatBytes } from '@/api/reports'
 import { useIconSearch } from '@/composables/useIconSearch'
 import { useToast } from '@/composables/useToast'
 import '@/styles/icons.css'
+
+defineProps({
+  embedded: { type: Boolean, default: false }
+})
 
 const { filters, items, total, page, pageCount, loading, error, refresh } = useIconSearch(72)
 const sources = Object.entries(iconSources)
@@ -515,6 +526,8 @@ async function copyURL() {
   color: var(--muted); font-size: 12px; margin-top: 4px; border-top: 1px solid var(--line); padding-top: 8px;
 }
 .icons-result-count { display: flex; flex-wrap: wrap; column-gap: 10px; font-variant-numeric: tabular-nums; }
+.icons-embedded-bar { display: flex; justify-content: flex-end; }
+.icons-embedded-bar .icons-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .icons-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; }
 .icons-grid .icon-tile { min-height: 65px; padding: 5px; gap: 3px; transition: transform 120ms, border-color 120ms; }
 .icons-grid .icon-tile:hover { transform: translateY(-2px); }

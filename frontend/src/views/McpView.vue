@@ -9,11 +9,14 @@
         </button>
       </div>
     </header>
-    <div v-else class="embedded-actions">
-      <button class="btn btn-secondary" :disabled="busy || loading" @click="load">刷新设置</button
-      ><button class="btn btn-secondary" :disabled="busy || loadingUsers" @click="loadUsers">
-        {{ loadingUsers ? '读取中…' : '刷新 SunPanel 账号' }}
-      </button>
+    <div v-else class="panel-head-row" style="margin-bottom: 0;">
+      <h2>MCP 服务授权</h2>
+      <div class="embedded-actions">
+        <button class="btn btn-secondary" :disabled="busy || loading" @click="load">刷新设置</button
+        ><button class="btn btn-secondary" :disabled="busy || loadingUsers" @click="loadUsers">
+          {{ loadingUsers ? '读取中…' : '刷新 SunPanel 账号' }}
+        </button>
+      </div>
     </div>
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <p v-if="userError" class="report-warning" role="status">{{ userError }}</p>

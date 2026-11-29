@@ -38,9 +38,7 @@ const routes = [
   },
   {
     path: '/icons',
-    name: 'Icons',
-    component: () => import('@/views/IconsView.vue'),
-    meta: { title: '图标库', icon: 'Images' }
+    redirect: to => ({ path: '/sunpanel/icons', query: to.query })
   },
   {
     path: '/forwards',
@@ -49,8 +47,14 @@ const routes = [
   {
     path: '/sunpanel',
     name: 'SunPanel',
-    component: () => import('@/views/SunPanelView.vue'),
-    meta: { title: '浏览器首页', icon: 'Compass' }
+    component: () => import('@/views/NavIconsHubView.vue'),
+    meta: { title: '导航与图标', icon: 'Compass', navTab: 'sunpanel' }
+  },
+  {
+    path: '/sunpanel/icons',
+    name: 'Icons',
+    component: () => import('@/views/NavIconsHubView.vue'),
+    meta: { title: '图标库', icon: 'Images', navTab: 'icons' }
   },
   {
     path: '/remote-home', name: 'RemoteHome', component: () => import('@/views/RemoteHomeView.vue'),
@@ -118,7 +122,7 @@ const routes = [
     path: '/logs',
     name: 'Logs',
     component: () => import('@/views/LogsView.vue'),
-    meta: { title: '日志与拦截', icon: 'ScrollText', logTab: 'access' }
+    meta: { title: '日志与统计', icon: 'ScrollText', logTab: 'access' }
   },
   {
     path: '/logs/firewall',
@@ -139,6 +143,18 @@ const routes = [
     meta: { title: '系统日志', icon: 'ScrollText', logTab: 'system' }
   },
   {
+    path: '/logs/statistics',
+    name: 'Statistics',
+    component: () => import('@/views/LogsView.vue'),
+    meta: { title: '访问统计', icon: 'BarChart3', logTab: 'statistics' }
+  },
+  {
+    path: '/logs/traffic',
+    name: 'Traffic',
+    component: () => import('@/views/LogsView.vue'),
+    meta: { title: '流量统计', icon: 'Activity', logTab: 'traffic' }
+  },
+  {
     path: '/firewall-logs',
     redirect: to => ({ path: '/logs/firewall', query: to.query })
   },
@@ -148,41 +164,34 @@ const routes = [
   },
   {
     path: '/statistics',
-    name: 'Statistics',
-    component: () => import('@/views/StatisticsHubView.vue'),
-    meta: { title: '数据统计', icon: 'BarChart3', statTab: 'access' }
+    redirect: to => ({ path: '/logs/statistics', query: to.query })
   },
   {
     path: '/statistics/traffic',
-    name: 'Traffic',
-    component: () => import('@/views/StatisticsHubView.vue'),
-    meta: { title: '流量统计', icon: 'Activity', statTab: 'traffic' }
+    redirect: to => ({ path: '/logs/traffic', query: to.query })
   },
   {
     path: '/traffic',
-    redirect: to => ({ path: '/statistics/traffic', query: to.query })
+    redirect: to => ({ path: '/logs/traffic', query: to.query })
   },
   {
     path: '/assistant',
     name: 'Assistant',
-    component: () => import('@/views/AiHubView.vue'),
-    meta: { title: 'AI 与集成', icon: 'Sparkles', aiTab: 'chat' }
+    component: () => import('@/components/AssistantChat.vue'),
+    props: { full: true },
+    meta: { title: '网关助手', icon: 'Sparkles' }
   },
   {
     path: '/assistant/settings',
-    name: 'AssistantSettings',
-    component: () => import('@/views/AiHubView.vue'),
-    meta: { title: '模型接入点', icon: 'Settings', aiTab: 'settings' }
+    redirect: to => ({ path: '/settings/ai', query: to.query })
   },
   {
     path: '/assistant/mcp',
-    name: 'Mcp',
-    component: () => import('@/views/AiHubView.vue'),
-    meta: { title: 'MCP 授权', icon: 'Bot', aiTab: 'mcp' }
+    redirect: to => ({ path: '/settings/ai', query: to.query })
   },
   {
     path: '/mcp',
-    redirect: to => ({ path: '/assistant/mcp', query: to.query })
+    redirect: to => ({ path: '/settings/ai', query: to.query })
   },
   {
     path: '/settings',
@@ -201,6 +210,12 @@ const routes = [
     name: 'Updates',
     component: () => import('@/views/SystemSettingsHubView.vue'),
     meta: { title: '更新', icon: 'RefreshCw', settingsTab: 'updates' }
+  },
+  {
+    path: '/settings/ai',
+    name: 'AssistantSettings',
+    component: () => import('@/views/SystemSettingsHubView.vue'),
+    meta: { title: 'AI 与 MCP', icon: 'Sparkles', settingsTab: 'ai' }
   },
   {
     path: '/backups',

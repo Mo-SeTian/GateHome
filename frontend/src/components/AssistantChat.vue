@@ -15,7 +15,7 @@
       <div class="assistant-model">
         <span v-if="provider" class="model-dot" aria-hidden="true"></span>
         <span class="provider-name">{{ provider ? provider.name : '模型未配置' }}</span>
-        <RouterLink to="/assistant/settings" class="model-settings"><Settings2 :size="14" /> 接入设置</RouterLink>
+        <RouterLink to="/settings/ai" class="model-settings"><Settings2 :size="14" /> 接入设置</RouterLink>
       </div>
     </header>
 
@@ -37,7 +37,7 @@
         <p v-if="loadError" class="assistant-error">{{ loadError }}</p>
         <template v-else-if="settings && !providers.length">
           <p>配置模型接入点后，即可在这里查看网关状态、跳转设置或提出配置变更。</p>
-          <RouterLink class="btn btn-primary" to="/assistant/settings">配置模型接入点</RouterLink>
+          <RouterLink class="btn btn-primary" to="/settings/ai">配置模型接入点</RouterLink>
         </template>
         <p v-else>可以查询反代健康、最近采样和运行状态，也可以提出反代及健康检查配置变更。</p>
       </div>
