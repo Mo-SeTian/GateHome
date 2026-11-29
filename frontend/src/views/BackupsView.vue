@@ -4,9 +4,6 @@
       <h1>备份与恢复</h1>
       <button class="btn btn-secondary" :disabled="!!busy || loading" @click="reload">重新读取</button>
     </header>
-    <div v-else class="embedded-actions">
-      <button class="btn btn-secondary btn-sm" :disabled="!!busy || loading" @click="reload">重新读取</button>
-    </div>
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <p v-if="pollError" class="report-error" role="alert">
       WebDAV 状态读取失败{{ remote ? '，保留上次结果' : '' }}：{{ pollError }}

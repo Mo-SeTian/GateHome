@@ -1,6 +1,6 @@
 <template>
-  <div class="report-page animate-fade-in">
-    <header class="report-heading">
+  <div class="report-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>SSL / TLS 证书</h1>
       <div class="report-actions">
         <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload">
@@ -22,15 +22,36 @@
     <p v-if="acme?.staging" class="report-warning" role="status">
       当前为测试环境，签发的证书不被浏览器信任。正式环境切换会加载各自独立的证书。
     </p>
-    <div v-if="acme" class="job-summary">
-      <span class="badge" :class="jobState(acme.enabled, job).tone">{{
-        jobState(acme.enabled, job).label
-      }}</span>
-      <span v-if="job?.message" class="job-msg">{{ job.message }}</span>
-      <span v-if="job?.last_success && !job.last_success.startsWith('0001')" class="job-time">{{
-        reportDate(job.last_success)
-      }}</span>
-      <span v-if="!acme.enabled" class="cert-chip">自动签发已停用</span>
+    <div v-if="acme || embedded" class="cert-top-bar">
+      <div v-if="acme" class="job-summary">
+        <span class="badge" :class="jobState(acme.enabled, job).tone">{{
+          jobState(acme.enabled, job).label
+        }}</span>
+        <span v-if="job?.message" class="job-msg">{{ job.message }}</span>
+        <span v-if="job?.last_success && !job.last_success.startsWith('0001')" class="job-time">{{
+          reportDate(job.last_success)
+        }}</span>
+        <span v-if="!acme.enabled" class="cert-chip">自动签发已停用</span>
+      </div>
+      <div v-if="embedded" class="report-actions cert-embedded-actions">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          :disabled="!gatewayConfig || isSavingConfig"
+          @click="edit(undefined, true)"
+        >
+          证书配置</button
+        ><button
+          type="button"
+          class="btn btn-secondary"
+          :disabled="!acme?.enabled || queuing || job?.running"
+          @click="run"
+        >
+          检查 / 申请证书</button
+        ><button type="button" class="btn btn-primary" :disabled="!gatewayConfig || isSavingConfig" @click="edit()">
+          <Plus :size="15" /> 添加证书任务
+        </button>
+      </div>
     </div>
     <div class="certs-grid">
       <SpotlightCard
@@ -112,6 +133,7 @@ import { reportDate } from '@/api/reports'
 import { useGatewayStatus, useStatusPolling } from '@/composables/useGatewayStatus'
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
+defineProps({ embedded: { type: Boolean, default: false } })
 const {
   gatewayConfig,
   gatewayConfigSnapshot,
@@ -316,10 +338,33 @@ onUnmounted(() => controller.abort())
 .text-bad {
   color: var(--bad);
 }
+.cert-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.cert-embedded-actions {
+  margin-left: auto;
+}
 @media (max-width: 768px) {
   .cert-row-top {
     flex-direction: column;
     align-items: stretch;
+  }
+}
+@media (max-width: 640px) {
+  .cert-embedded-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .cert-embedded-actions .btn {
+    flex: 1 1 calc(50% - 6px);
+    justify-content: center;
+  }
+  .cert-embedded-actions .btn-primary {
+    flex-basis: 100%;
   }
 }
 </style>

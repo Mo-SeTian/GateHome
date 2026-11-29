@@ -83,7 +83,7 @@ const sampleNotifications = [
 const samplePages = [
   { title: '概览 (Overview)', path: '/overview', keywords: ['dashboard', '首页'] },
   { title: '反向代理 (Routes)', path: '/routes', keywords: ['proxy', '反代'] },
-  { title: '端口转发 (Forwards)', path: '/forwards', keywords: ['tcp', 'udp'] }
+  { title: '端口转发 (Forwards)', path: '/routes/forwards', keywords: ['tcp', 'udp'] }
 ]
 
 const sampleActions = [
@@ -116,7 +116,7 @@ test('global search indexes pages, routes, forwards, network policies, notificat
   assert.equal(forwardRes.flatItems.length, 1)
   assert.equal(forwardRes.flatItems[0].kind, 'forward')
   assert.deepEqual(forwardRes.flatItems[0].to, {
-    path: '/forwards',
+    path: '/routes/forwards',
     query: { q: '5353' }
   })
 

@@ -1,6 +1,6 @@
 <template>
-  <div class="forwards-page animate-fade-in">
-    <header class="report-heading">
+  <div class="forwards-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>端口转发</h1>
       <div class="header-actions">
         <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload">刷新</button
@@ -24,16 +24,27 @@
           {{ item.label }}
         </button>
       </div>
-      <div class="search-box">
-        <Search :size="14" aria-hidden="true" />
-        <input
-          v-model="searchQuery"
-          type="search"
-          class="search-input"
-          aria-label="搜索端口转发"
-          placeholder="按名称、监听端口或目标地址搜索"
-          @keydown.esc="searchQuery = ''"
-        />
+      <div class="forwards-toolbar-right">
+        <div class="search-box">
+          <Search :size="14" aria-hidden="true" />
+          <input
+            v-model="searchQuery"
+            type="search"
+            class="search-input"
+            aria-label="搜索端口转发"
+            placeholder="按名称、监听端口或目标地址搜索"
+            @keydown.esc="searchQuery = ''"
+          />
+        </div>
+        <button
+          v-if="embedded"
+          type="button"
+          class="btn btn-primary forwards-add-btn"
+          :disabled="!gatewayConfig || isSavingConfig"
+          @click="openForward()"
+        >
+          <Plus :size="15" /> 添加转发规则
+        </button>
       </div>
     </div>
     <details class="live-listeners ref-details">
@@ -233,6 +244,7 @@ import { formatByteRate } from '@/api/reports'
 import { useGatewayStatus, useStatusPolling } from '@/composables/useGatewayStatus'
 import { useToast } from '@/composables/useToast'
 
+defineProps({ embedded: { type: Boolean, default: false } })
 const {
   gatewayConfig,
   gatewayConfigSnapshot,
@@ -463,6 +475,19 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 12px;
 }
+.forwards-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 300px;
+  justify-content: flex-end;
+}
+.forwards-add-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .search-box {
   display: flex;
   align-items: center;
@@ -645,6 +670,8 @@ onUnmounted(() => {
 @media (max-width: 640px) {
   .header-actions { width: 100%; }
   .header-actions .btn { flex: 1; justify-content: center; }
+  .forwards-toolbar-right { width: 100%; flex-basis: 100%; justify-content: stretch; }
+  .forwards-add-btn { width: 100%; justify-content: center; }
   .protocol-filters { width: 100%; display: flex; }
   .protocol-filters .btn { flex: 1; text-align: center; padding-inline: 6px; }
 }

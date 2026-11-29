@@ -1,6 +1,6 @@
 <template>
-  <div class="routes-page animate-fade-in">
-    <header class="routes-heading">
+  <div class="routes-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="routes-heading">
       <div>
         <h1>反向代理</h1>
         <p class="routes-description">管理反代组、域名路由、来源 IP 防火墙与独立访问账户</p>
@@ -73,13 +73,54 @@
           已停用 <span class="chip-count">{{ routes.filter((route) => !route.enabled).length }}</span>
         </button>
       </div>
-      <div class="search-box">
-        <Search :size="14" /><input
-          v-model="searchQuery"
-          class="search-input"
-          aria-label="搜索反代服务"
-          placeholder="按名称、域名或上游搜索"
-        />
+      <div class="filter-tools">
+        <div class="search-box">
+          <Search :size="14" /><input
+            v-model="searchQuery"
+            class="search-input"
+            aria-label="搜索反代服务"
+            placeholder="按名称、域名或上游搜索"
+          />
+        </div>
+        <div v-if="embedded" class="header-actions routes-embedded-actions">
+          <button
+            type="button"
+            class="btn btn-secondary icon-only-btn"
+            aria-label="刷新"
+            title="刷新"
+            :disabled="loading || isSavingConfig"
+            @click="reload"
+          >
+            <RefreshCw :size="14" />
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="!gatewayConfig || isSavingConfig"
+            @click="openHealthSettings"
+          >
+            健康检查
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="!proxyGroups.length || isSavingConfig"
+            @click="openDiscovery"
+          >
+            发现服务
+          </button>
+          <button type="button" class="btn btn-secondary" :disabled="!gatewayConfig || isSavingConfig" @click="openGroup()">
+            新建反代组
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="!proxyGroups.length || isSavingConfig"
+            @click="openRoute()"
+          >
+            <Plus :size="15" /> 新建反代服务
+          </button>
+        </div>
       </div>
     </div>
 
@@ -611,6 +652,7 @@ import {
   Key,
   Network,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Wrench,
@@ -630,6 +672,7 @@ import { defaultRouteTLS, replaceConfigItem, routeAccessURL, routeHost, routeKey
 import { useGatewayStatus, useStatusPolling } from '@/composables/useGatewayStatus'
 import { useToast } from '@/composables/useToast'
 
+const props = defineProps({ embedded: { type: Boolean, default: false } })
 const {
   gatewayConfig,
   gatewayConfigSnapshot,
@@ -1265,7 +1308,9 @@ onUnmounted(() => {
   background: var(--card-bg);
 }
 
-.filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+.filter-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+.icon-only-btn { min-width: 36px; padding-inline: 10px; }
 .chips-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .chip-btn {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px;
@@ -1438,8 +1483,11 @@ onUnmounted(() => {
   .action-btn-group { margin-inline-start: auto; flex-wrap: wrap; justify-content: end; }
   .routes-grid { grid-template-columns: 1fr; }
   .filter-bar { flex-direction: column; align-items: stretch; }
+  .filter-tools { flex-direction: column; align-items: stretch; justify-content: flex-start; }
   .search-box { width: 100%; }
   .header-actions { width: 100%; }
   .header-actions .btn { flex: 1 1 calc(50% - 6px); justify-content: center; }
+  .routes-embedded-actions .icon-only-btn { flex: 0 0 auto; width: 44px; min-height: 44px; }
+  .routes-embedded-actions .btn-primary { flex-basis: 100%; }
 }
 </style>

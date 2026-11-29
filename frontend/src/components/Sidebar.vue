@@ -39,11 +39,11 @@
             <router-link v-for="[path, label, icon] in group.items" :key="path" :to="path" class="nav-link"
               :class="{ active: path === activeNav.path }"
               :aria-current="path === activeNav.path ? (activeNav.exact ? 'page' : 'location') : undefined"
-              :aria-label="path === '/certificates' && certificatesExpiring ? `SSL 证书，${certificatesExpiring} 张即将到期或已过期` : undefined"
+              :aria-label="path === '/routes' && certificatesExpiring ? `网关接入，${certificatesExpiring} 张 SSL 证书即将到期或已过期` : undefined"
               @click="closeSidebar">
               <component :is="icon" :size="14" class="nav-icon" />
               <span class="nav-text">{{ label }}</span>
-              <span v-if="path === '/certificates' && certificatesExpiring" class="nav-badge" title="30 天内到期或已过期">{{ certificatesExpiring }}</span>
+              <span v-if="path === '/routes' && certificatesExpiring" class="nav-badge" title="30 天内到期或已过期">{{ certificatesExpiring }}</span>
               <span v-if="path === '/notifications' && unreadCount" class="nav-badge">{{ unreadCount }}</span>
             </router-link>
           </div>
@@ -58,8 +58,8 @@ import { useToast } from '@/composables/useToast'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { 
-  House, GitFork, X, ChevronDown, Sparkles, LayoutDashboard, Network, ArrowLeftRight, Compass, Images,
-  Globe, Lock, Download, ShieldAlert, ScrollText,
+  House, GitFork, X, ChevronDown, Sparkles, LayoutDashboard, Network, Compass, Images,
+  Download, ShieldAlert, ScrollText,
   Bell, BarChart3, Activity, Settings
 } from 'lucide-vue-next'
 import { useAppStore } from '@/composables/useAppStore'
@@ -71,8 +71,7 @@ const groups = [
     ['/overview', '概览', LayoutDashboard], ['/sunpanel', '浏览器首页', Compass], ['/icons', '图标库', Images]
   ] },
   { label: '服务接入', icon: Network, items: [
-    ['/routes', '反向代理', Network], ['/forwards', '端口转发', ArrowLeftRight],
-    ['/remote-home', '远程回家', House], ['/mihomo', '代理分流', GitFork], ['/ddns', '动态域名', Globe], ['/certificates', 'SSL 证书', Lock]
+    ['/routes', '网关接入', Network], ['/remote-home', '远程回家', House], ['/mihomo', '代理分流', GitFork]
   ] },
   { label: '访问安全', icon: ShieldAlert, items: [
     ['/access', '防火墙管理', ShieldAlert], ['/subscriptions', '订阅管理', Download]

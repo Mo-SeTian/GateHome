@@ -4,16 +4,24 @@
       <h1>版本更新与回滚</h1>
       <button class="btn btn-secondary" :disabled="!!busy || loading" @click="reload">刷新维护状态</button>
     </header>
-    <div v-else class="embedded-actions">
-      <button class="btn btn-secondary btn-sm" :disabled="!!busy || loading" @click="reload">刷新维护状态</button>
-    </div>
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <p v-if="maintenance && !maintenance.can_apply" class="report-warning">
       当前启动器支持检查更新包，执行更新需要支持维护的 Linux 或 Docker 启动方式。
     </p>
     <div class="updates-grid">
       <SpotlightCard class="report-panel"
-        ><h2>在线更新</h2>
+        ><div class="panel-head-row">
+          <h2>在线更新</h2>
+          <button
+            v-if="embedded"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="!!busy || loading"
+            @click="reload"
+          >
+            刷新维护状态
+          </button>
+        </div>
         <p class="version-label">
           当前版本 <strong>{{ gatewayVersion }}</strong> · {{ maintenance?.platform || '读取中…' }}
         </p>

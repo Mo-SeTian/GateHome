@@ -6,11 +6,6 @@
         重新读取
       </button>
     </header>
-    <div v-else class="embedded-actions">
-      <button class="btn btn-secondary btn-sm" :disabled="loading || isSavingConfig" @click="reload">
-        重新读取
-      </button>
-    </div>
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <RestartNotice />
     <form v-if="draft" class="settings-layout" @submit.prevent="save">

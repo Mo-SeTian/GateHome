@@ -307,12 +307,15 @@ try {
     overview: ['概览 · GateHome', ['系统概览']],
     sunpanel: ['浏览器首页 · GateHome', ['SunPanel 浏览器首页']],
     icons: ['图标库 · GateHome', ['图标库']],
-    routes: ['反向代理 · GateHome', ['反向代理']],
-    forwards: ['端口转发 · GateHome', ['端口转发']],
+    routes: ['网关接入 · GateHome', ['网关接入']],
+    forwards: ['端口转发 · GateHome', ['网关接入']],
+    'routes/forwards': ['端口转发 · GateHome', ['网关接入']],
     'remote-home': ['远程回家 · GateHome', ['远程回家', 'WireGuard']],
     mihomo: ['代理分流 · GateHome', ['代理分流']],
-    ddns: ['动态域名 · GateHome', ['动态域名（DDNS）']],
-    certificates: ['SSL 证书 · GateHome', ['SSL / TLS 证书']],
+    ddns: ['动态域名 · GateHome', ['网关接入']],
+    'routes/ddns': ['动态域名 · GateHome', ['网关接入']],
+    certificates: ['SSL 证书 · GateHome', ['网关接入']],
+    'routes/certificates': ['SSL 证书 · GateHome', ['网关接入']],
     access: ['防火墙管理 · GateHome', ['防火墙与 WAF']],
     firewall: ['防火墙管理 · GateHome', ['防火墙与 WAF']],
     subscriptions: ['订阅管理 · GateHome', ['IP 规则订阅']],
@@ -340,6 +343,9 @@ try {
     'settings/security': ['账号安全 · GateHome', ['账号安全']]
   }
   const redirectTargets = {
+    forwards: 'routes/forwards',
+    ddns: 'routes/ddns',
+    certificates: 'routes/certificates',
     'firewall-logs': 'logs/firewall',
     'ip-blocks': 'logs/ip-blocks',
     traffic: 'statistics/traffic',
@@ -941,7 +947,7 @@ try {
   await page.locator('.cmdk-cat-btn', { hasText: '反代与转发' }).click()
   await input.fill(String(forwardPort))
   await input.press('Enter')
-  await page.waitForFunction(() => location.hash.startsWith('#/forwards') && !document.querySelector('dialog[open]'))
+  await page.waitForFunction(() => location.hash.startsWith('#/routes/forwards') && !document.querySelector('dialog[open]'))
   await page.waitForFunction(
     expected => document.querySelector('input[aria-label="搜索端口转发"]')?.value === expected,
     String(forwardPort)
@@ -1250,6 +1256,12 @@ try {
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const canonicalSidebar = {
+    forwards: 'routes',
+    'routes/forwards': 'routes',
+    ddns: 'routes',
+    'routes/ddns': 'routes',
+    certificates: 'routes',
+    'routes/certificates': 'routes',
     'firewall-logs': 'logs',
     'logs/firewall': 'logs',
     'logs/ip-blocks': 'logs',
@@ -1266,7 +1278,8 @@ try {
     updates: 'settings'
   }
   for (const view of [
-    'overview', 'routes', 'forwards', 'sunpanel', 'ddns', 'certificates', 'subscriptions', 'access',
+    'overview', 'routes', 'routes/forwards', 'routes/ddns', 'routes/certificates',
+    'forwards', 'sunpanel', 'ddns', 'certificates', 'subscriptions', 'access',
     'firewall-logs', 'logs', 'logs/firewall', 'logs/ip-blocks', 'logs/system', 'ip-blocks',
     'statistics', 'statistics/traffic', 'traffic',
     'assistant', 'assistant/settings', 'assistant/mcp', 'mcp',
@@ -1415,11 +1428,32 @@ try {
       for (const k of ['x', 'y', 'width', 'height']) {
         assert.ok(Math.abs(settingsBefore[k] - settingsAfter[k]) <= 1, `settings .hub-tabs ${k} shifted at width=${width} (${tabName}): ${settingsBefore[k]} vs ${settingsAfter[k]}`)
       }
+      assert.equal(await page.locator('.system-settings-hub .embedded-actions').count(), 0, `unexpected standalone .embedded-actions on ${expectedHash}`)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
+    }
+
+    await route('routes')
+    await settleAnimations()
+    const gatewayTabs = page.locator('.gateway-access-hub .hub-tabs')
+    const gatewayBefore = await gatewayTabs.boundingBox()
+    for (const [tabName, expectedHash] of [
+      ['端口转发', '#/routes/forwards'],
+      ['动态域名', '#/routes/ddns'],
+      ['SSL 证书', '#/routes/certificates'],
+      ['反向代理', '#/routes']
+    ]) {
+      await gatewayTabs.getByRole('tab', { name: tabName }).click()
+      await page.waitForFunction(hash => window.location.hash === hash, expectedHash)
+      await settleAnimations()
+      const gatewayAfter = await gatewayTabs.boundingBox()
+      for (const k of ['x', 'y', 'width', 'height']) {
+        assert.ok(Math.abs(gatewayBefore[k] - gatewayAfter[k]) <= 1, `gateway .hub-tabs ${k} shifted at width=${width} (${tabName}): ${gatewayBefore[k]} vs ${gatewayAfter[k]}`)
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
     }
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
-  console.log('PASS fused hubs: Statistics, Logs, AI, and SystemSettings keep 0px tab jitter and fit 320px/390px/1440px')
+  console.log('PASS fused hubs: GatewayAccess, Statistics, Logs, AI, and SystemSettings keep 0px tab jitter and fit 320px/390px/1440px')
   await page.getByRole('button', { name: '关闭此通知' }).evaluateAll(buttons => buttons.forEach(button => button.click()))
   await route('icons')
   await page.locator('.icons-page h1').waitFor()
@@ -1847,7 +1881,7 @@ try {
         const toggle = group.getByRole('button')
         if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
       }
-      assert.equal(await navigation.getByRole('link').count(), 17)
+      assert.equal(await navigation.getByRole('link').count(), 14)
       if (width < 1024)
         assert.ok(await navigation.locator('.nav-link, .nav-section-title').evaluateAll(controls => controls.every(control => control.getBoundingClientRect().height >= 44)))
       if (theme === 'light') await page.waitForFunction(() => {
@@ -1874,7 +1908,7 @@ try {
       }
     }
   }
-  console.log('PASS sidebar: both themes, 17 links in five collapsible groups and 44px mobile targets from 320px to 1440px')
+  console.log('PASS sidebar: both themes, 14 links in five collapsible groups and 44px mobile targets from 320px to 1440px')
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const wireGuardSocket = createSocket('udp4')
@@ -2154,7 +2188,7 @@ try {
   assert.equal((await api('config')).revision, snapshot.revision)
   if (process.env.GATEHOME_BROWSER_ARTIFACTS)
     await page.screenshot({ path: path.join(process.env.GATEHOME_BROWSER_ARTIFACTS, 'gatehome-assistant-page.png'), animations: 'disabled' })
-  await page.getByRole('link', { name: '反向代理', exact: true }).click()
+  await page.getByRole('link', { name: '网关接入', exact: true }).click()
   await button('网关助手').click()
   const maintHost = (await page.locator('.route-card').filter({ has: page.getByRole('button', { name: '维护', exact: true }) }).first().locator('.domain-text').textContent()).trim()
   const maintTargetCard = page.locator('.route-card').filter({ hasText: maintHost })

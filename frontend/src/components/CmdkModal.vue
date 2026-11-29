@@ -199,11 +199,11 @@ const pages = [
     keywords: ['首页', '大盘', 'dashboard', 'home', '概览']
   },
   {
-    title: '反向代理 (Routes)',
+    title: '网关接入 · 反向代理 (Routes)',
     subtitle: '管理 HTTP/HTTPS 域名反代路由、反代组与健康检查',
     path: '/routes',
     icon: Network,
-    keywords: ['反代', '路由', '域名', 'proxy', 'routes', 'upstream']
+    keywords: ['网关接入', '反代', '路由', '域名', 'proxy', 'routes', 'upstream']
   },
   {
     title: '图标库 (Icons)',
@@ -213,11 +213,11 @@ const pages = [
     keywords: ['图标', 'logo', 'hd-icons', 'image', 'icons']
   },
   {
-    title: '端口转发 (Forwards)',
+    title: '网关接入 · 端口转发 (Forwards)',
     subtitle: '管理 TCP / UDP 四层端口映射与实时速率',
-    path: '/forwards',
+    path: '/routes/forwards',
     icon: ArrowLeftRight,
-    keywords: ['转发', '端口映射', 'tcp', 'udp', 'forward', 'nat']
+    keywords: ['网关接入', '转发', '端口映射', 'tcp', 'udp', 'forward', 'nat']
   },
   {
     title: '远程回家 (WireGuard)', subtitle: '管理家庭网段、隧道与授权设备',
@@ -235,18 +235,18 @@ const pages = [
     keywords: ['导航', '主页', 'sunpanel', '面板']
   },
   {
-    title: '动态域名 (DDNS)',
+    title: '网关接入 · 动态域名 (DDNS)',
     subtitle: '公网 IPv4 / IPv6 监控与 DNS 服务商自动解析',
-    path: '/ddns',
+    path: '/routes/ddns',
     icon: Globe,
-    keywords: ['ddns', 'dns', 'cloudflare', 'aliyun', 'dnspod', '公网ip']
+    keywords: ['网关接入', 'ddns', 'dns', 'cloudflare', 'aliyun', 'dnspod', '公网ip']
   },
   {
-    title: 'SSL 证书 (Certificates)',
+    title: '网关接入 · SSL 证书 (Certificates)',
     subtitle: 'ACME 自动申请、泛域名 DNS 验证与到期续期',
-    path: '/certificates',
+    path: '/routes/certificates',
     icon: Lock,
-    keywords: ['ssl', 'tls', 'https', 'acme', '证书', 'letsencrypt']
+    keywords: ['网关接入', 'ssl', 'tls', 'https', 'acme', '证书', 'letsencrypt']
   },
   {
     title: '订阅管理 (Subscriptions)',
@@ -419,7 +419,7 @@ const actions = [
     keywords: ['新建转发', '添加端口转发', 'create forward', 'tcp', 'udp'],
     run: () => {
       closeCmdk()
-      router.push({ path: '/forwards', query: { new: '1' } })
+      router.push({ path: '/routes/forwards', query: { new: '1' } })
     }
   },
   {

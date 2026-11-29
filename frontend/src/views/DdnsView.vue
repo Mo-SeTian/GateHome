@@ -1,6 +1,6 @@
 <template>
-  <div class="report-page ddns-page animate-fade-in">
-    <header class="report-heading">
+  <div class="report-page ddns-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>动态域名（DDNS）</h1>
       <div class="report-actions">
         <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload(true)">
@@ -29,6 +29,36 @@
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <p v-if="pollError || statusError" class="report-error" role="alert">{{ pollError || statusError }}</p>
     <PublicIPMonitor v-if="gatewayConfig" @network="network = $event" />
+    <div v-if="embedded" class="report-heading ddns-groups-bar">
+      <div class="ddns-groups-title">
+        <h2>DDNS 分组</h2>
+        <span class="count-badge">{{ groups.length }} 组</span>
+      </div>
+      <div class="report-actions ddns-embedded-actions">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          :disabled="queuing || !groups.some((item) => item.enabled)"
+          @click="sync()"
+        >
+          同步全部启用组</button
+        ><button
+          v-if="groups.length > 0"
+          type="button"
+          class="btn btn-secondary"
+          @click="toggleAllCollapse"
+        >
+          {{ isAllCollapsed ? '展开全部组' : '收起全部组' }}</button
+        ><button
+          type="button"
+          class="btn btn-primary"
+          :disabled="!gatewayConfig || loading || isSavingConfig"
+          @click="edit()"
+        >
+          <Plus :size="15" /> 添加 DDNS 组
+        </button>
+      </div>
+    </div>
     <div class="ddns-grid">
       <SpotlightCard
         v-for="group in groups"
@@ -165,6 +195,7 @@ import { reportDate } from '@/api/reports'
 import { useGatewayStatus, useStatusPolling } from '@/composables/useGatewayStatus'
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
+defineProps({ embedded: { type: Boolean, default: false } })
 const {
   gatewayConfig,
   gatewayConfigSnapshot,
@@ -515,9 +546,29 @@ onUnmounted(() => {
     font-size: 12px;
   }
 }
+.ddns-groups-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ddns-groups-title h2 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ink);
+}
 @media (max-width: 640px) {
   .header-time {
     display: none;
+  }
+  .ddns-embedded-actions {
+    width: 100%;
+  }
+  .ddns-embedded-actions .btn {
+    flex: 1 1 calc(50% - 6px);
+    justify-content: center;
+  }
+  .ddns-embedded-actions .btn-primary {
+    flex-basis: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -15,8 +15,26 @@ const routes = [
   {
     path: '/routes',
     name: 'Routes',
-    component: () => import('@/views/RoutesView.vue'),
-    meta: { title: '反向代理', icon: 'Network' }
+    component: () => import('@/views/GatewayAccessHubView.vue'),
+    meta: { title: '网关接入', icon: 'Network', gatewayTab: 'routes' }
+  },
+  {
+    path: '/routes/forwards',
+    name: 'Forwards',
+    component: () => import('@/views/GatewayAccessHubView.vue'),
+    meta: { title: '端口转发', icon: 'ArrowLeftRight', gatewayTab: 'forwards' }
+  },
+  {
+    path: '/routes/ddns',
+    name: 'Ddns',
+    component: () => import('@/views/GatewayAccessHubView.vue'),
+    meta: { title: '动态域名', icon: 'Globe', gatewayTab: 'ddns' }
+  },
+  {
+    path: '/routes/certificates',
+    name: 'Certificates',
+    component: () => import('@/views/GatewayAccessHubView.vue'),
+    meta: { title: 'SSL 证书', icon: 'Lock', gatewayTab: 'certificates' }
   },
   {
     path: '/icons',
@@ -26,9 +44,7 @@ const routes = [
   },
   {
     path: '/forwards',
-    name: 'Forwards',
-    component: () => import('@/views/ForwardsView.vue'),
-    meta: { title: '端口转发', icon: 'ArrowLeftRight' }
+    redirect: to => ({ path: '/routes/forwards', query: to.query })
   },
   {
     path: '/sunpanel',
@@ -48,15 +64,11 @@ const routes = [
   },
   {
     path: '/ddns',
-    name: 'Ddns',
-    component: () => import('@/views/DdnsView.vue'),
-    meta: { title: '动态域名', icon: 'Globe' }
+    redirect: to => ({ path: '/routes/ddns', query: to.query })
   },
   {
     path: '/certificates',
-    name: 'Certificates',
-    component: () => import('@/views/CertificatesView.vue'),
-    meta: { title: 'SSL 证书', icon: 'Lock' }
+    redirect: to => ({ path: '/routes/certificates', query: to.query })
   },
   {
     path: '/subscriptions',

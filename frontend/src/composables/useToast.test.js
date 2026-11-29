@@ -51,7 +51,7 @@ test('mergeFaultHistory maps extended event types (ddns, mihomo, security) to co
 
   const byId = Object.fromEntries(toast.notifications.value.map(item => [item.id, item]))
   assert.equal(byId['ext-ddns'].category, 'ddns')
-  assert.equal(byId['ext-ddns'].path, '/ddns')
+  assert.equal(byId['ext-ddns'].path, '/routes/ddns')
   assert.equal(byId['ext-ddns'].type, 'error')
 
   assert.equal(byId['ext-mihomo'].category, 'mihomo')
