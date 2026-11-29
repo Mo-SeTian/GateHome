@@ -1,6 +1,6 @@
 <template>
-  <div class="report-page runtime-page animate-fade-in">
-    <header class="page-head">
+  <div class="report-page runtime-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="page-head">
       <div class="page-head-title">
         <div class="title-line">
           <h1>运行状态</h1>
@@ -21,9 +21,31 @@
           {{ pollingPaused ? '恢复自动刷新' : '暂停刷新' }}
         </button>
         <button type="button" class="btn btn-secondary" :disabled="loading" @click="load(true)">刷新数据</button>
-        <router-link class="btn btn-primary" to="/notifications?tab=push">故障推送</router-link>
+        <router-link class="btn btn-primary" to="/runtime/push">故障推送</router-link>
       </div>
     </header>
+    <div v-else class="runtime-status-bar">
+      <div class="page-head-title">
+        <div class="title-line">
+          <span
+            v-if="data"
+            class="badge mono"
+            :class="pollingPaused ? 'badge-neutral' : 'badge-ok'"
+          >
+            <span class="status-dot" :class="pollingPaused ? 'neutral' : 'ok'" />
+            {{ pollingPaused ? '自动刷新已暂停' : `每 10s 自动同步 · ${sampledClock}` }}
+          </span>
+          <span v-if="hostSummary" class="page-sub mono runtime-host-inline">{{ hostSummary }}</span>
+          <span v-else-if="!data && !runtimeError" class="page-sub" role="status">正在读取运行状态…</span>
+        </div>
+      </div>
+      <div class="runtime-actions">
+        <button type="button" class="btn btn-secondary btn-sm" @click="togglePolling">
+          {{ pollingPaused ? '恢复自动刷新' : '暂停刷新' }}
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="loading" @click="load(true)">刷新数据</button>
+      </div>
+    </div>
 
     <p v-if="runtimeError" class="report-error" role="alert">{{ runtimeError }}</p>
     <p v-if="data?.restart_required" class="report-warning">监听配置待重启。列表显示当前运行中的端口。</p>
@@ -294,6 +316,7 @@ import { deviceName, formatByteRate, formatBytes, reportDate } from '@/api/repor
 import { pushSparklineSample } from '@/api/sparkline'
 import '@/styles/reports.css'
 
+defineProps({ embedded: { type: Boolean, default: false } })
 const data = ref(null)
 const sessions = ref(null)
 const runtimeError = ref('')
@@ -497,7 +520,10 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.page-head,
+.runtime-status-bar { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.runtime-status-bar { align-items: center; }
+.runtime-host-inline { margin-top: 0 !important; }
 .page-head-title { min-width: 0; flex: 1; }
 .title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .title-line h1 { font-size: 20px; font-weight: 700; color: var(--ink); margin: 0; line-height: 1.3; }
@@ -653,7 +679,8 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 650px) {
-  .page-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .page-head,
+  .runtime-status-bar { flex-direction: column; align-items: stretch; gap: 10px; }
   .runtime-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
   .runtime-actions .btn-primary { grid-column: 1 / -1; }
   .runtime-actions .btn { width: 100%; min-height: 40px; }

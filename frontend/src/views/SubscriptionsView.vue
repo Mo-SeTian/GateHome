@@ -1,6 +1,6 @@
 <template>
-  <div class="report-page subscriptions-page animate-fade-in">
-    <header class="report-heading">
+  <div class="report-page subscriptions-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>IP 规则订阅</h1>
       <div class="report-actions">
         <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload">
@@ -21,26 +21,46 @@
     <p v-if="loading && !gatewayConfig" role="status">正在读取订阅配置…</p>
     <p v-if="error || statusError" class="report-error" role="alert">{{ error || statusError }}</p>
     <SpotlightCard class="report-panel preset-panel">
-      <div>
-        <strong>快捷预设源 · 中国大陆 IP 列表</strong>
-        <p class="report-note">mayaxcn/china-ip-list；选择后可检查配置再保存。</p>
-      </div>
-      <div class="report-actions">
-        <button
-          v-for="family in [4, 6]"
-          :key="family"
-          class="btn btn-secondary btn-sm"
-          :disabled="!gatewayConfig || isSavingConfig"
-          @click="preset(family)"
-        >
-          中国大陆 IPv{{ family }}</button
-        ><a
-          class="btn btn-ghost btn-sm"
-          href="https://github.com/mayaxcn/china-ip-list"
-          target="_blank"
-          rel="noopener noreferrer"
-          >查看来源 <ExternalLink :size="13"
-        /></a>
+      <div class="preset-bar">
+        <div>
+          <strong>快捷预设源 · 中国大陆 IP 列表</strong>
+          <p class="report-note">mayaxcn/china-ip-list；选择后可检查配置再保存。</p>
+        </div>
+        <div class="report-actions preset-actions">
+          <button
+            v-for="family in [4, 6]"
+            :key="family"
+            class="btn btn-secondary btn-sm"
+            :disabled="!gatewayConfig || isSavingConfig"
+            @click="preset(family)"
+          >
+            中国大陆 IPv{{ family }}</button
+          ><a
+            class="btn btn-ghost btn-sm"
+            href="https://github.com/mayaxcn/china-ip-list"
+            target="_blank"
+            rel="noopener noreferrer"
+            >查看来源 <ExternalLink :size="13"
+          /></a>
+          <template v-if="embedded">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="queuingAll || !subscriptions.some((item) => item.enabled)"
+              @click="refreshAll"
+            >
+              全部立即更新
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="!gatewayConfig || isSavingConfig"
+              @click="open()"
+            >
+              <Plus :size="15" /> 添加 IP 订阅
+            </button>
+          </template>
+        </div>
       </div>
     </SpotlightCard>
     <p class="report-note">
@@ -200,6 +220,7 @@ import { useGatewayStatus, useStatusPolling } from '@/composables/useGatewayStat
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
 
+defineProps({ embedded: { type: Boolean, default: false } })
 const {
   gatewayConfig,
   gatewayConfigSnapshot,
@@ -450,9 +471,30 @@ dd {
   font-weight: 600;
   font-family: var(--mono);
 }
+.preset-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.preset-actions {
+  margin-left: auto;
+}
 @media (max-width: 640px) {
   .subs-grid {
     grid-template-columns: 1fr;
+  }
+  .preset-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .preset-actions .btn {
+    flex: 1 1 calc(50% - 6px);
+    justify-content: center;
+  }
+  .preset-actions .btn-primary {
+    flex-basis: 100%;
   }
 }
 </style>

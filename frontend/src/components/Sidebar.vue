@@ -44,7 +44,7 @@
               <component :is="icon" :size="14" class="nav-icon" />
               <span class="nav-text">{{ label }}</span>
               <span v-if="path === '/routes' && certificatesExpiring" class="nav-badge" title="30 天内到期或已过期">{{ certificatesExpiring }}</span>
-              <span v-if="path === '/notifications' && unreadCount" class="nav-badge">{{ unreadCount }}</span>
+              <span v-if="path === '/runtime' && unreadCount" class="nav-badge">{{ unreadCount }}</span>
             </router-link>
           </div>
         </div>
@@ -59,8 +59,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { 
   House, GitFork, X, ChevronDown, Sparkles, LayoutDashboard, Network, Compass, Images,
-  Download, ShieldAlert, ScrollText,
-  Bell, BarChart3, Activity, Settings
+  ShieldAlert, ScrollText,
+  BarChart3, Activity, Settings
 } from 'lucide-vue-next'
 import { useAppStore } from '@/composables/useAppStore'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
@@ -70,14 +70,12 @@ const groups = [
   { label: '工作台', icon: LayoutDashboard, items: [
     ['/overview', '概览', LayoutDashboard], ['/sunpanel', '浏览器首页', Compass], ['/icons', '图标库', Images]
   ] },
-  { label: '服务接入', icon: Network, items: [
-    ['/routes', '网关接入', Network], ['/remote-home', '远程回家', House], ['/mihomo', '代理分流', GitFork]
-  ] },
-  { label: '访问安全', icon: ShieldAlert, items: [
-    ['/access', '防火墙管理', ShieldAlert], ['/subscriptions', '订阅管理', Download]
+  { label: '网关与安全', icon: Network, items: [
+    ['/routes', '网关接入', Network], ['/access', '访问安全', ShieldAlert],
+    ['/remote-home', '远程回家', House], ['/mihomo', '代理分流', GitFork]
   ] },
   { label: '监控与日志', icon: Activity, items: [
-    ['/runtime', '运行状态', Activity], ['/notifications', '通知中心', Bell],
+    ['/runtime', '状态与告警', Activity],
     ['/logs', '日志与拦截', ScrollText], ['/statistics', '数据统计', BarChart3]
   ] },
   { label: '系统维护', icon: Settings, items: [

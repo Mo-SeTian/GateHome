@@ -63,7 +63,7 @@
           ref="bellBtnRef"
           type="button"
           class="icon-action-btn notification-btn"
-          :class="{ 'has-unread': unreadCount > 0, active: isNotificationOpen || route.path === '/notifications' }"
+          :class="{ 'has-unread': unreadCount > 0, active: isNotificationOpen || route.path === '/runtime/notifications' || route.path === '/runtime/push' }"
           :title="unreadCount > 0 ? `通知中心 (${unreadCount} 条未读)` : '通知中心'"
           :aria-label="unreadCount ? `打开通知中心，${unreadCount} 条未读` : '打开通知中心'"
           aria-haspopup="dialog"

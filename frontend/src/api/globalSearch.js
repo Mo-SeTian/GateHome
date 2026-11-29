@@ -221,10 +221,10 @@ export function buildSearchItems({ config = null, notifications = [], pages = []
       kind: 'subscription',
       title: `远程订阅 · ${sub.name}`,
       subtitle: sub.url || '',
-      meta: '/subscriptions',
+      meta: '/access/subscriptions',
       badge: sub.enabled ? `每 ${sub.interval || 24}h` : '已停用',
       tone: sub.enabled ? 'ok' : 'neutral',
-      to: '/subscriptions',
+      to: '/access/subscriptions',
       keywords: [sub.name, sub.url, '订阅 远程订阅 cidr ip列表 subscription']
     })
   }
@@ -245,7 +245,7 @@ export function buildSearchItems({ config = null, notifications = [], pages = []
       meta: '',
       badge: notice.unread ? '未读' : '记录',
       tone,
-      to: searchTarget ? { path: '/notifications', query: { q: searchTarget } } : '/notifications',
+      to: searchTarget ? { path: '/runtime/notifications', query: { q: searchTarget } } : '/runtime/notifications',
       keywords: [
         baseTitle,
         catLabel,

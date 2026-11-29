@@ -71,27 +71,48 @@ const routes = [
     redirect: to => ({ path: '/routes/certificates', query: to.query })
   },
   {
-    path: '/subscriptions',
-    name: 'Subscriptions',
-    component: () => import('@/views/SubscriptionsView.vue'),
-    meta: { title: '订阅管理', icon: 'Download' }
-  },
-  {
     path: '/access',
     alias: '/firewall',
     name: 'Firewall',
-    component: () => import('@/views/FirewallView.vue'),
-    meta: { title: '防火墙管理', icon: 'ShieldAlert' }
+    component: () => import('@/views/SecurityHubView.vue'),
+    meta: { title: '访问安全', icon: 'ShieldAlert', securityTab: 'firewall' }
+  },
+  {
+    path: '/access/subscriptions',
+    name: 'Subscriptions',
+    component: () => import('@/views/SecurityHubView.vue'),
+    meta: { title: 'IP 规则订阅', icon: 'Download', securityTab: 'subscriptions' }
+  },
+  {
+    path: '/subscriptions',
+    redirect: to => ({ path: '/access/subscriptions', query: to.query })
   },
 
-  // Group 2: 观察与管理
+  // 监控与日志
   {
-    path: '/notifications', name: 'Notifications', component: () => import('@/views/NotificationsView.vue'),
-    meta: { title: '通知中心', icon: 'Bell' }
+    path: '/runtime',
+    name: 'Runtime',
+    component: () => import('@/views/StatusAlertsHubView.vue'),
+    meta: { title: '状态与告警', icon: 'Activity', statusTab: 'runtime' }
   },
   {
-    path: '/runtime', name: 'Runtime', component: () => import('@/views/RuntimeView.vue'),
-    meta: { title: '运行状态', icon: 'Activity' }
+    path: '/runtime/notifications',
+    name: 'Notifications',
+    component: () => import('@/views/StatusAlertsHubView.vue'),
+    meta: { title: '通知记录', icon: 'Bell', statusTab: 'notifications' }
+  },
+  {
+    path: '/runtime/push',
+    name: 'AlertPush',
+    component: () => import('@/views/StatusAlertsHubView.vue'),
+    meta: { title: '故障推送', icon: 'Bell', statusTab: 'push' }
+  },
+  {
+    path: '/notifications',
+    redirect: to => {
+      const { tab, ...rest } = to.query || {}
+      return { path: tab === 'push' ? '/runtime/push' : '/runtime/notifications', query: rest }
+    }
   },
   {
     path: '/logs',

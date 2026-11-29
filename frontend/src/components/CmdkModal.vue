@@ -249,43 +249,42 @@ const pages = [
     keywords: ['网关接入', 'ssl', 'tls', 'https', 'acme', '证书', 'letsencrypt']
   },
   {
-    title: '订阅管理 (Subscriptions)',
+    title: '访问安全 · IP 规则订阅 (Subscriptions)',
     subtitle: '远程 IP / CIDR 名单定时拉取与防火墙联动',
-    path: '/subscriptions',
+    path: '/access/subscriptions',
     icon: Download,
-    keywords: ['订阅', 'cidr', 'ip列表', '远程规则']
+    keywords: ['访问安全', '订阅', 'cidr', 'ip列表', '远程规则']
   },
   {
-    title: '防火墙管理 (Firewall)',
+    title: '访问安全 · 防火墙与 WAF (Firewall)',
     subtitle: '来源 IP 访问控制、WAF 防护、速率限制与失败冻结',
     path: '/access',
     icon: ShieldAlert,
-    keywords: ['防火墙', 'waf', '黑白名单', '限流', '安全', 'access']
+    keywords: ['访问安全', '防火墙', 'waf', '黑白名单', '限流', '安全', 'access']
   },
 
   // 分组 2: 观察与管理
   {
-    title: '通知中心 (Notifications)',
+    title: '状态与告警 · 通知记录 (Notifications)',
     subtitle: '查看服务端故障恢复历史与系统异常提醒',
-    path: '/notifications',
+    path: '/runtime/notifications',
     icon: Bell,
-    keywords: ['通知', '告警', '消息', '故障记录', 'alert']
+    keywords: ['状态与告警', '通知', '告警', '消息', '故障记录', 'alert']
   },
   {
-    title: '故障推送设置 (Alert Push)',
+    title: '状态与告警 · 故障推送 (Alert Push)',
     subtitle: '配置 Webhook 与 WxPusher 微信实时告警推送',
     id: 'notifications-push',
-    path: '/notifications?tab=push',
-    to: { path: '/notifications', query: { tab: 'push' } },
+    path: '/runtime/push',
     icon: Bell,
-    keywords: ['webhook', 'wxpusher', '微信推送', '故障推送', '告警通知']
+    keywords: ['状态与告警', 'webhook', 'wxpusher', '微信推送', '故障推送', '告警通知']
   },
   {
-    title: '运行状态 (Runtime)',
+    title: '状态与告警 · 运行状态 (Runtime)',
     subtitle: 'CPU、内存、实际监听端口与反代上游健康巡检',
     path: '/runtime',
     icon: Activity,
-    keywords: ['运行状态', '监控', 'cpu', '内存', '监听端口', '健康检查', 'runtime']
+    keywords: ['状态与告警', '运行状态', '监控', 'cpu', '内存', '监听端口', '健康检查', 'runtime']
   },
   {
     title: '防火墙拦截记录 (Firewall Logs)',

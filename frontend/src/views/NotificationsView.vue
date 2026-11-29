@@ -1,6 +1,6 @@
 <template>
-  <div class="report-page notice-page animate-fade-in">
-    <header class="page-head">
+  <div class="report-page notice-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="page-head">
       <div class="page-head-row">
         <div class="page-head-title">
           <h1>通知中心</h1>
@@ -10,7 +10,7 @@
       </div>
     </header>
 
-    <nav class="notice-tabs" aria-label="通知中心页面">
+    <nav v-if="!embedded" class="notice-tabs" aria-label="通知中心页面">
       <router-link to="/notifications" :aria-current="!push ? 'page' : null" :class="{ selected: !push }">
         <span>通知记录</span>
         <span v-if="unreadCount" class="badge badge-brand mono" aria-hidden="true">{{ unreadCount }}</span>
@@ -196,9 +196,13 @@ import { adminApi } from '@/api/admin'
 import { reportDate } from '@/api/reports'
 import '@/styles/reports.css'
 
+const props = defineProps({
+  embedded: { type: Boolean, default: false },
+  mode: { type: String, default: '' }
+})
 const route = useRoute()
 const router = useRouter()
-const push = computed(() => route.query.tab === 'push')
+const push = computed(() => (props.mode ? props.mode === 'push' : route.query.tab === 'push'))
 const { notifications, unreadCount, markAllAsRead, markAsRead, clearAllNotifications, removeNotification } = useToast()
 
 const categories = {

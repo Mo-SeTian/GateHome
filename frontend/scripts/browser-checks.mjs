@@ -316,13 +316,16 @@ try {
     'routes/ddns': ['动态域名 · GateHome', ['网关接入']],
     certificates: ['SSL 证书 · GateHome', ['网关接入']],
     'routes/certificates': ['SSL 证书 · GateHome', ['网关接入']],
-    access: ['防火墙管理 · GateHome', ['防火墙与 WAF']],
-    firewall: ['防火墙管理 · GateHome', ['防火墙与 WAF']],
-    subscriptions: ['订阅管理 · GateHome', ['IP 规则订阅']],
+    access: ['访问安全 · GateHome', ['访问安全']],
+    firewall: ['访问安全 · GateHome', ['访问安全']],
+    subscriptions: ['IP 规则订阅 · GateHome', ['访问安全']],
+    'access/subscriptions': ['IP 规则订阅 · GateHome', ['访问安全']],
     'ip-blocks': ['IP 拦截名单 · GateHome', ['日志与拦截', 'IP 拦截名单']],
     'firewall-logs': ['防火墙拦截记录 · GateHome', ['日志与拦截', '防火墙拦截']],
-    runtime: ['运行状态 · GateHome', ['运行状态']],
-    notifications: ['通知中心 · GateHome', ['通知中心']],
+    runtime: ['状态与告警 · GateHome', ['状态与告警']],
+    notifications: ['通知记录 · GateHome', ['状态与告警']],
+    'runtime/notifications': ['通知记录 · GateHome', ['状态与告警']],
+    'runtime/push': ['故障推送 · GateHome', ['状态与告警']],
     logs: ['日志与拦截 · GateHome', ['日志与拦截']],
     'logs/firewall': ['防火墙拦截记录 · GateHome', ['日志与拦截', '防火墙拦截']],
     'logs/ip-blocks': ['IP 拦截名单 · GateHome', ['日志与拦截', 'IP 拦截名单']],
@@ -346,6 +349,8 @@ try {
     forwards: 'routes/forwards',
     ddns: 'routes/ddns',
     certificates: 'routes/certificates',
+    subscriptions: 'access/subscriptions',
+    notifications: 'runtime/notifications',
     'firewall-logs': 'logs/firewall',
     'ip-blocks': 'logs/ip-blocks',
     traffic: 'statistics/traffic',
@@ -1262,6 +1267,11 @@ try {
     'routes/ddns': 'routes',
     certificates: 'routes',
     'routes/certificates': 'routes',
+    subscriptions: 'access',
+    'access/subscriptions': 'access',
+    notifications: 'runtime',
+    'runtime/notifications': 'runtime',
+    'runtime/push': 'runtime',
     'firewall-logs': 'logs',
     'logs/firewall': 'logs',
     'logs/ip-blocks': 'logs',
@@ -1279,7 +1289,8 @@ try {
   }
   for (const view of [
     'overview', 'routes', 'routes/forwards', 'routes/ddns', 'routes/certificates',
-    'forwards', 'sunpanel', 'ddns', 'certificates', 'subscriptions', 'access',
+    'forwards', 'sunpanel', 'ddns', 'certificates', 'subscriptions', 'access', 'access/subscriptions',
+    'runtime', 'notifications', 'runtime/notifications', 'runtime/push',
     'firewall-logs', 'logs', 'logs/firewall', 'logs/ip-blocks', 'logs/system', 'ip-blocks',
     'statistics', 'statistics/traffic', 'traffic',
     'assistant', 'assistant/settings', 'assistant/mcp', 'mcp',
@@ -1451,9 +1462,46 @@ try {
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
     }
+
+    await route('access')
+    await settleAnimations()
+    const secTabs = page.locator('.security-hub .hub-tabs')
+    const secBefore = await secTabs.boundingBox()
+    for (const [tabName, expectedHash] of [
+      ['IP 规则订阅', '#/access/subscriptions'],
+      ['防火墙与 WAF', '#/access']
+    ]) {
+      await secTabs.getByRole('tab', { name: tabName, exact: true }).click()
+      await page.waitForFunction(hash => window.location.hash === hash, expectedHash)
+      await settleAnimations()
+      const secAfter = await secTabs.boundingBox()
+      for (const k of ['x', 'y', 'width', 'height']) {
+        assert.ok(Math.abs(secBefore[k] - secAfter[k]) <= 1, `security .hub-tabs ${k} shifted at width=${width} (${tabName}): ${secBefore[k]} vs ${secAfter[k]}`)
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
+    }
+
+    await route('runtime')
+    await settleAnimations()
+    const statusTabs = page.locator('.status-alerts-hub .hub-tabs')
+    const statusBefore = await statusTabs.boundingBox()
+    for (const [tabName, expectedHash] of [
+      ['通知记录', '#/runtime/notifications'],
+      ['故障推送', '#/runtime/push'],
+      ['运行状态', '#/runtime']
+    ]) {
+      await statusTabs.getByRole('tab', { name: tabName }).click()
+      await page.waitForFunction(hash => window.location.hash === hash, expectedHash)
+      await settleAnimations()
+      const statusAfter = await statusTabs.boundingBox()
+      for (const k of ['x', 'y', 'width', 'height']) {
+        assert.ok(Math.abs(statusBefore[k] - statusAfter[k]) <= 1, `status-alerts .hub-tabs ${k} shifted at width=${width} (${tabName}): ${statusBefore[k]} vs ${statusAfter[k]}`)
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
+    }
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
-  console.log('PASS fused hubs: GatewayAccess, Statistics, Logs, AI, and SystemSettings keep 0px tab jitter and fit 320px/390px/1440px')
+  console.log('PASS fused hubs: GatewayAccess, Security, StatusAlerts, Statistics, Logs, AI, and SystemSettings keep 0px tab jitter and fit 320px/390px/1440px')
   await page.getByRole('button', { name: '关闭此通知' }).evaluateAll(buttons => buttons.forEach(button => button.click()))
   await route('icons')
   await page.locator('.icons-page h1').waitFor()
@@ -1757,17 +1805,18 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const notificationTrigger = page.locator('.notification-btn')
   const popover = page.locator('.notification-popover')
+  const statusHubTabs = page.locator('.status-alerts-hub .hub-tabs')
   const center = page.locator('.notice-page')
   await notificationTrigger.click()
   await popover.waitFor()
-  assert.ok(!new URL(page.url()).hash.startsWith('#/notifications'))
+  assert.ok(!new URL(page.url()).hash.startsWith('#/runtime/notifications'))
   await page.keyboard.press('Escape')
   await popover.waitFor({ state: 'hidden' })
   assert.equal(await notificationTrigger.evaluate(el => el === document.activeElement), true)
   await notificationTrigger.click()
   await popover.getByRole('link', { name: '查看全部通知' }).click()
-  await center.getByRole('heading', { name: '通知中心' }).waitFor()
-  assert.ok(await page.locator('.nav-link.active[href$="/notifications"]').isVisible())
+  await page.locator('.status-alerts-hub').getByRole('heading', { name: '状态与告警' }).waitFor()
+  assert.ok(await page.locator('.nav-link.active[href$="/runtime"]').isVisible())
   const rows = center.locator('.notice-item')
   await rows.filter({ hasText: '登录已过期' }).getByRole('button', { name: '标为已读' }).press('Enter')
   await center.getByRole('button', { name: /^已读/ }).click()
@@ -1792,10 +1841,10 @@ try {
     assert.ok(box.x >= 0 && box.x + box.width <= width + 1)
     await page.keyboard.press('Escape')
     await popover.waitFor({ state: 'hidden' })
-    await center.getByRole('link', { name: '故障推送' }).click()
+    await statusHubTabs.getByRole('tab', { name: '故障推送' }).click()
     await center.getByLabel('启用推送').waitFor()
     assert.ok(await center.evaluate(el => el.scrollWidth <= el.clientWidth))
-    await center.getByRole('link', { name: '通知记录' }).click()
+    await statusHubTabs.getByRole('tab', { name: '通知记录' }).click()
   }
   await rows.filter({ hasText: '网关证书' }).getByRole('button', { name: '删除此通知' }).click()
   await rows.filter({ hasText: '网关证书' }).waitFor({ state: 'detached' })
@@ -1808,7 +1857,7 @@ try {
   await page.reload()
   await center.getByText('暂无通知记录').waitFor()
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await center.getByRole('link', { name: '故障推送' }).click()
+  await statusHubTabs.getByRole('tab', { name: '故障推送' }).click()
   await center.getByRole('button', { name: /Webhook/ }).click()
   await center.getByLabel('启用推送').check()
   await center.getByLabel('证书即将到期').uncheck()
@@ -1828,11 +1877,11 @@ try {
   const sidebarNav = page.getByRole('navigation', { name: '主导航' })
   const expandedSidebarGroups = () => sidebarNav.locator('.nav-section-title[aria-expanded="true"]').allTextContents()
   const monitoringGroup = sidebarNav.getByRole('button', { name: '监控与日志', exact: true })
-  assert.deepEqual(await expandedSidebarGroups(), ['服务接入'])
-  await sidebarNav.getByRole('button', { name: '服务接入', exact: true }).click()
+  assert.deepEqual(await expandedSidebarGroups(), ['网关与安全'])
+  await sidebarNav.getByRole('button', { name: '网关与安全', exact: true }).click()
   assert.deepEqual(await expandedSidebarGroups(), [])
   await route('forwards')
-  assert.deepEqual(await expandedSidebarGroups(), ['服务接入'])
+  assert.deepEqual(await expandedSidebarGroups(), ['网关与安全'])
   await monitoringGroup.click()
   await route('settings/security')
   assert.deepEqual(await expandedSidebarGroups(), ['监控与日志', '系统维护'])
@@ -1842,8 +1891,8 @@ try {
   assert.deepEqual(await expandedSidebarGroups(), ['监控与日志', '系统维护'])
   await monitoringGroup.click()
   await route('firewall')
-  assert.deepEqual(await expandedSidebarGroups(), ['访问安全'])
-  assert.equal(await sidebarNav.getByRole('link', { name: '防火墙管理', exact: true }).getAttribute('aria-current'), 'page')
+  assert.deepEqual(await expandedSidebarGroups(), ['网关与安全'])
+  assert.equal(await sidebarNav.getByRole('link', { name: '访问安全', exact: true }).getAttribute('aria-current'), 'page')
   await route('routes')
   await page.setViewportSize({ width: 390, height: 900 })
   const sidebarTrigger = button('打开侧边栏导航')
@@ -1873,15 +1922,15 @@ try {
         assert.ok(close.width >= 44 && close.height >= 44)
       }
       const groups = navigation.locator('.nav-group')
-      assert.equal(await groups.count(), 5)
-      const service = navigation.getByRole('button', { name: '服务接入', exact: true })
+      assert.equal(await groups.count(), 4)
+      const service = navigation.getByRole('button', { name: '网关与安全', exact: true })
       await service.click()
       assert.equal(await service.getAttribute('aria-expanded'), 'false')
       for (const group of await groups.all()) {
         const toggle = group.getByRole('button')
         if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
       }
-      assert.equal(await navigation.getByRole('link').count(), 14)
+      assert.equal(await navigation.getByRole('link').count(), 12)
       if (width < 1024)
         assert.ok(await navigation.locator('.nav-link, .nav-section-title').evaluateAll(controls => controls.every(control => control.getBoundingClientRect().height >= 44)))
       if (theme === 'light') await page.waitForFunction(() => {
@@ -1908,7 +1957,7 @@ try {
       }
     }
   }
-  console.log('PASS sidebar: both themes, 14 links in five collapsible groups and 44px mobile targets from 320px to 1440px')
+  console.log('PASS sidebar: both themes, 12 links in four collapsible groups and 44px mobile targets from 320px to 1440px')
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const wireGuardSocket = createSocket('udp4')
@@ -1994,7 +2043,7 @@ try {
     assert.ok((await remoteHomeFilter.boundingBox()).height >= 44)
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await runtime.getByRole('link', { name: '故障推送', exact: true }).click()
+  await statusHubTabs.getByRole('tab', { name: '故障推送', exact: true }).click()
   await center.getByRole('button', { name: /^WxPusher/ }).click()
   await center.getByLabel('AppToken', { exact: true }).fill('AT_TEST_ONLY_BROWSER')
   await center.getByLabel('接收用户 UID', { exact: true }).fill('UID_TEST_ONLY_BROWSER')

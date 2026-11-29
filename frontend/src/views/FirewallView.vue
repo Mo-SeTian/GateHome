@@ -1,6 +1,6 @@
 <template>
-  <div class="firewall-page animate-fade-in">
-    <header class="report-heading">
+  <div class="firewall-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>防火墙与 WAF</h1>
       <div class="header-actions">
         <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload">刷新</button>
@@ -14,20 +14,35 @@
     </header>
     <p v-if="loading" role="status">正在读取防火墙配置…</p>
     <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
-    <div class="strategy-tabs" role="group" aria-label="选择防火墙策略">
-      <button
-        v-for="firewall in firewalls"
-        :key="firewall.id"
-        class="strategy-tab-btn"
-        :class="{ active: currentFwId === firewall.id }"
-        :aria-pressed="currentFwId === firewall.id"
-        @click="currentFwId = firewall.id"
-      >
-        <Shield :size="15" /> {{ firewall.name }}
-        <span class="badge" :class="firewall.default_action === 'deny' ? 'badge-bad' : 'badge-ok'"
-          >未命中：{{ firewall.default_action === 'deny' ? '禁止' : '允许' }}</span
+    <div class="firewall-top-bar">
+      <div class="strategy-tabs" role="group" aria-label="选择防火墙策略">
+        <button
+          v-for="firewall in firewalls"
+          :key="firewall.id"
+          class="strategy-tab-btn"
+          :class="{ active: currentFwId === firewall.id }"
+          :aria-pressed="currentFwId === firewall.id"
+          @click="currentFwId = firewall.id"
         >
-      </button>
+          <Shield :size="15" /> {{ firewall.name }}
+          <span class="badge" :class="firewall.default_action === 'deny' ? 'badge-bad' : 'badge-ok'"
+            >未命中：{{ firewall.default_action === 'deny' ? '禁止' : '允许' }}</span
+          >
+        </button>
+      </div>
+      <div v-if="embedded" class="header-actions firewall-embedded-actions">
+        <button type="button" class="btn btn-secondary" @click="$router.push('/logs/firewall')">
+          <FileSearch :size="14" /> 拦截审计记录
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="!gatewayConfig || isSavingConfig"
+          @click="edit()"
+        >
+          <Plus :size="15" /> 添加防火墙策略
+        </button>
+      </div>
     </div>
     <template v-if="activeFw">
       <div class="policy-actions">
@@ -190,6 +205,7 @@ import FirewallEditor from '@/components/FirewallEditor.vue'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
 import { useToast } from '@/composables/useToast'
 
+defineProps({ embedded: { type: Boolean, default: false } })
 const {
   gatewayConfig,
   gatewayConfigSnapshot,
@@ -309,6 +325,7 @@ onUnmounted(() => controller.abort())
   gap: 20px;
 }
 .policy-actions,
+.firewall-top-bar,
 .group-head,
 .summary-row {
   display: flex;
@@ -316,6 +333,9 @@ onUnmounted(() => controller.abort())
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+.firewall-embedded-actions {
+  margin-left: auto;
 }
 .header-actions,
 .strategy-tabs,
@@ -435,6 +455,19 @@ p {
 @media (max-width: 1100px) {
   .firewall-main-grid {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .firewall-embedded-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .firewall-embedded-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .firewall-embedded-actions .btn-primary {
+    flex-basis: 100%;
   }
 }
 </style>

@@ -66,13 +66,13 @@
     <div v-else class="popover-empty">
       <Inbox :size="26" class="empty-icon" aria-hidden="true" />
       <p>暂无通知记录</p>
-      <router-link to="/notifications?tab=push" class="btn btn-secondary btn-sm" @click="emit('close')">
+      <router-link to="/runtime/push" class="btn btn-secondary btn-sm" @click="emit('close')">
         配置故障推送
       </router-link>
     </div>
 
     <div class="popover-foot">
-      <router-link to="/notifications" class="popover-all-link" @click="emit('close')">
+      <router-link to="/runtime/notifications" class="popover-all-link" @click="emit('close')">
         <span>查看全部通知</span>
         <ChevronRight :size="14" aria-hidden="true" />
       </router-link>
