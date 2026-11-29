@@ -29,10 +29,15 @@ func (f onlineTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 func onlineTestMetadata(t *testing.T, data []byte) map[string]any {
 	t.Helper()
 	sum := sha256.Sum256(data)
-	return map[string]any{"tag_name": "v99.0.0", "published_at": "2026-10-08T00:00:00Z", "assets": []map[string]any{{
-		"id": int64(123), "name": "gatehouse-99.0.0-update.zip", "state": "uploaded", "size": len(data), "digest": "sha256:" + hex.EncodeToString(sum[:]),
-		"browser_download_url": onlineReleaseBase + "download/v99.0.0/gatehouse-99.0.0-update.zip",
-	}}}
+	return map[string]any{
+		"tag_name":     "v99.0.0",
+		"published_at": "2026-10-08T00:00:00Z",
+		"body":         "## v99.0.0\n- 新增在线更新日志弹窗\n- 支持安装后手动点击立即重启",
+		"assets": []map[string]any{{
+			"id": int64(123), "name": "gatehouse-99.0.0-update.zip", "state": "uploaded", "size": len(data), "digest": "sha256:" + hex.EncodeToString(sum[:]),
+			"browser_download_url": onlineReleaseBase + "download/v99.0.0/gatehouse-99.0.0-update.zip",
+		}},
+	}
 }
 
 func onlineTestClient(data []byte) *http.Client {
@@ -115,7 +120,7 @@ func TestOnlineUpdateThroughConfiguredProxy(t *testing.T) {
 			client.Transport.(*http.Transport).TLSClientConfig = target.Client().Transport.(*http.Transport).TLSClientConfig
 			client.Transport.(*http.Transport).TLSClientConfig.ServerName = targetURL.Hostname()
 			release, err := latestOnlineRelease(context.Background(), client, token)
-			if err != nil || !release.UpdateAvailable || release.Version != "99.0.0" {
+			if err != nil || !release.UpdateAvailable || release.Version != "99.0.0" || !strings.Contains(release.ReleaseNotes, "新增在线更新日志弹窗") {
 				t.Fatal("version check through proxy failed")
 			}
 			downloaded, err := downloadOnlineRelease(context.Background(), client, release, token)
@@ -269,7 +274,7 @@ func TestOnlineUpdateAPIAuthorizationAndProxyFailure(t *testing.T) {
 	if blocked.Code != 409 || proxyCalls.Load() != 0 {
 		t.Fatal("concurrent update was not rejected before any network activity")
 	}
-	for _, path := range []string{"check-online-update", "download-online-update"} {
+	for _, path := range []string{"check-online-update", "download-online-update", "apply-online-update"} {
 		path = "/api/maintenance/" + path
 		body := map[string]string{}
 		if strings.Contains(path, "download") {
@@ -289,6 +294,9 @@ func TestOnlineUpdateAPIAuthorizationAndProxyFailure(t *testing.T) {
 		if w.Code != 403 {
 			t.Fatal("update without CSRF header accepted")
 		}
+	}
+	if w := adminRequest(h, "POST", "/api/maintenance/apply-online-update", map[string]string{}, cookie, ""); w.Code != 409 {
+		t.Fatal("apply-online-update accepted before update package was ready")
 	}
 	w := adminRequest(h, "POST", "/api/maintenance/check-online-update", map[string]string{}, cookie, "")
 	if w.Code != 502 || proxyCalls.Load() != 1 || strings.Contains(w.Body.String(), password) {
@@ -348,4 +356,44 @@ func TestSupervisorPreparationFailureKeepsOriginalService(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("failed update stopped the original service")
+}
+
+func TestOnlineUpdateDeferredRestartSupportsAgedStage(t *testing.T) {
+	for _, key := range []string{"GATEHOUSE_SUPERVISED", "GATEHOUSE_BACKUP_FILES", "GATEHOUSE_SUNPANEL_STORAGE", "GATEHOUSE_UPDATE_HISTORY"} {
+		t.Setenv(key, "1")
+	}
+	a, _ := testAdmin(t)
+	m, err := NewMaintenancePaths(a.store.paths, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Available() {
+		t.Skip("managed updates require Linux")
+	}
+	a.SetMaintenance(m)
+	archive := testRelease(t, "99.0.0", releaseArch())
+	preview, err := m.inspectUpdateVersion(archive, "99.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the admin waiting more than 15 minutes before clicking "立即重启".
+	m.mu.Lock()
+	m.stage.Created = time.Now().Add(-30 * time.Minute)
+	m.mu.Unlock()
+	a.onlineUpdate.mu.Lock()
+	a.onlineUpdate.status = onlineUpdateStatus{Channel: stableChannel, Phase: "ready_to_restart", Version: "99.0.0"}
+	a.onlineUpdate.preparedID, a.onlineUpdate.preparedDigest = preview["id"].(string), digestBytes(archive)
+	a.onlineUpdate.mu.Unlock()
+
+	h := a.Handler()
+	cookie := loginForTest(t, h)
+	resp := adminRequest(h, "POST", "/api/maintenance/apply-online-update", map[string]string{}, cookie, "")
+	if resp.Code != 202 {
+		t.Fatalf("expected HTTP 202 applying aged online stage, got %d: %s", resp.Code, resp.Body.String())
+	}
+	select {
+	case <-m.RestartSignal():
+	case <-time.After(3 * time.Second):
+		t.Fatal("restart signal did not fire after explicit confirmation")
+	}
 }

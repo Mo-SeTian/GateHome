@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setUnauthorizedHandler } from './client.js'
-import { maintenanceApi, webDAVPayload, onlineUpdateActive, defaultUpdateChannel } from './maintenance.js'
+import { maintenanceApi, maintenancePhase, webDAVPayload, onlineUpdateActive, defaultUpdateChannel } from './maintenance.js'
 
 test('WebDAV edits preserve the captured revision and omit unchanged write-only secrets', () => {
   const snapshot = { revision: 17, config: { url: 'http://storage.test/dav/', keep: 7, future_field: true } }
@@ -57,10 +57,29 @@ test('a failed binary request still reports JSON errors and expires an unauthori
   }
 })
 
-test('queued, verifying and restarting online updates remain pending until the restarted service reports its result', () => {
+test('queued, verifying and restarting online updates remain pending until ready_to_restart or finished', () => {
   for (const phase of ['checking', 'downloading', 'verifying', 'restarting'])
     assert.equal(onlineUpdateActive(phase), true)
-  for (const phase of ['', 'error', undefined]) assert.equal(onlineUpdateActive(phase), false)
+  for (const phase of ['', 'error', 'ready_to_restart', undefined]) assert.equal(onlineUpdateActive(phase), false)
+  assert.equal(maintenancePhase('ready_to_restart'), '已安装就绪，等待重启')
+})
+
+test('applyOnlineUpdate posts explicit restart confirmation with CSRF contract', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/maintenance/apply-online-update')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.credentials, 'same-origin')
+    assert.equal(options.headers['X-Gatehouse-Request'], '1')
+    assert.deepEqual(JSON.parse(options.body), {})
+    return Response.json({ phase: 'restarting', version: '99.0.0' }, { status: 202 })
+  }
+  try {
+    const result = await maintenanceApi.applyOnlineUpdate()
+    assert.equal(result.phase, 'restarting')
+  } finally {
+    globalThis.fetch = original
+  }
 })
 
 test('beta builds default update checks to the beta channel while stable builds default to stable', () => {

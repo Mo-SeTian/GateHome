@@ -367,7 +367,7 @@
               <button type="button" class="btn btn-secondary btn-sm" :disabled="restoreBusy" @click="triggerRestore">
                 <Upload :size="13" /> {{ restoreBusy ? '恢复中…' : '导入恢复配置' }}
               </button>
-              <RouterLink to="/backups" class="btn btn-secondary btn-sm">
+              <RouterLink to="/settings/backups" class="btn btn-secondary btn-sm">
                 全局备份 / WebDAV →
               </RouterLink>
               <input

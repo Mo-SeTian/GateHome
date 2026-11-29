@@ -1,9 +1,12 @@
 <template>
-  <div class="report-page animate-fade-in">
-    <header class="report-heading">
+  <div class="report-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>备份与恢复</h1>
       <button class="btn btn-secondary" :disabled="!!busy || loading" @click="reload">重新读取</button>
     </header>
+    <div v-else class="embedded-actions">
+      <button class="btn btn-secondary btn-sm" :disabled="!!busy || loading" @click="reload">重新读取</button>
+    </div>
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <p v-if="pollError" class="report-error" role="alert">
       WebDAV 状态读取失败{{ remote ? '，保留上次结果' : '' }}：{{ pollError }}
@@ -305,6 +308,7 @@ import { useGatewayStatus } from '@/composables/useGatewayStatus'
 import { useSession } from '@/composables/useSession'
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
+defineProps({ embedded: { type: Boolean, default: false } })
 const { gatewayStatus, refreshStatus, refreshConfig } = useGatewayStatus(),
   { endSession } = useSession()
 const router = useRouter(),
@@ -557,7 +561,7 @@ async function restore() {
   await action('restore', async () => {
     const result = await maintenanceApi.apply('restore', preview.value.id)
     endSession()
-    await router.replace({ name: 'Login', query: { redirect: '/backups' } })
+    await router.replace({ name: 'Login', query: { redirect: '/settings/backups' } })
     toast.info(result.message)
   })
 }

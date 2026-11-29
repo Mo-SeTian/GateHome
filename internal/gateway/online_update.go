@@ -13,12 +13,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const onlineReleasesAPI = "https://api.github.com/repos/Mo-SeTian/GateHome/releases"
 const onlineReleaseAPI = onlineReleasesAPI + "/latest"
 const onlineReleaseBase = "https://github.com/Mo-SeTian/GateHome/releases/"
 const onlineReleaseAssetsAPI = "https://api.github.com/repos/Mo-SeTian/GateHome/releases/assets/"
+const maxReleaseNotesBytes = 64 << 10
 
 type updateChannel string
 
@@ -60,6 +62,7 @@ type onlineRelease struct {
 	Size             int64         `json:"size"`
 	UpdateAvailable  bool          `json:"update_available"`
 	ReleaseURL       string        `json:"release_url"`
+	ReleaseNotes     string        `json:"release_notes,omitempty"`
 	CheckedAt        time.Time     `json:"checked_at"`
 	CacheUntil       time.Time     `json:"cache_until"`
 	assetURL, digest string
@@ -219,6 +222,7 @@ type githubRelease struct {
 	Draft       bool      `json:"draft"`
 	Prerelease  bool      `json:"prerelease"`
 	PublishedAt time.Time `json:"published_at"`
+	Body        string    `json:"body"`
 	Assets      []struct {
 		ID     int64  `json:"id"`
 		Name   string `json:"name"`
@@ -227,6 +231,18 @@ type githubRelease struct {
 		Digest string `json:"digest"`
 		Size   int64  `json:"size"`
 	} `json:"assets"`
+}
+
+func truncateReleaseNotes(notes string) string {
+	trimmed := strings.TrimSpace(notes)
+	if len(trimmed) <= maxReleaseNotesBytes {
+		return trimmed
+	}
+	cut := maxReleaseNotesBytes
+	for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+		cut--
+	}
+	return strings.TrimRight(trimmed[:cut], "\r\n ") + "\n…"
 }
 
 func (r githubRelease) versionFor(channel updateChannel) string {
@@ -291,7 +307,14 @@ func (release githubRelease) update(channel updateChannel) (onlineRelease, error
 	}
 	name := "gatehouse-" + version + "-update.zip"
 	wantURL := onlineReleaseBase + "download/" + release.Tag + "/" + name
-	result := onlineRelease{Channel: channel, Version: version, PublishedAt: release.PublishedAt, UpdateAvailable: comparison > 0, ReleaseURL: onlineReleaseBase + "tag/" + release.Tag}
+	result := onlineRelease{
+		Channel:         channel,
+		Version:         version,
+		PublishedAt:     release.PublishedAt,
+		UpdateAvailable: comparison > 0,
+		ReleaseURL:      onlineReleaseBase + "tag/" + release.Tag,
+		ReleaseNotes:    truncateReleaseNotes(release.Body),
+	}
 	for _, asset := range release.Assets {
 		if asset.Name != name {
 			continue
@@ -460,6 +483,70 @@ func (a *Admin) onlineUpdateRoutes(mux *http.ServeMux) {
 			}
 		}()
 	}))
+	mux.HandleFunc("POST /api/maintenance/apply-online-update", a.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		var input struct{}
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		if !a.updateMu.TryLock() {
+			apiError(w, 409, "正在保存配置或执行维护操作，请稍后重试")
+			return
+		}
+		defer a.updateMu.Unlock()
+		if a.maintenance == nil || !a.maintenance.Available() {
+			apiError(w, 409, "此部署尚未启用自动维护，请使用 Linux 安装脚本或更新后的 Docker 部署")
+			return
+		}
+		if err := a.maintenance.checkSunPanelFiles(); err != nil {
+			apiError(w, 409, err.Error())
+			return
+		}
+		if a.maintenance.Busy() {
+			apiError(w, 409, "正在执行维护操作，请稍后重试")
+			return
+		}
+		a.onlineUpdate.mu.Lock()
+		status := a.onlineUpdate.status
+		id := a.onlineUpdate.preparedID
+		a.onlineUpdate.mu.Unlock()
+		if status.Phase != "ready_to_restart" || id == "" || status.Version == "" {
+			apiError(w, 409, "当前没有已就绪的在线更新包，请先下载并校验更新")
+			return
+		}
+		if !a.maintenance.refreshStageExpiry(id, "update") {
+			a.onlineUpdate.mu.Lock()
+			a.onlineUpdate.preparedID, a.onlineUpdate.preparedDigest = "", ""
+			a.onlineUpdate.mu.Unlock()
+			const expiredMsg = "已暂存的更新包已失效，请重新下载在线更新"
+			a.onlineUpdate.setPhase("error", expiredMsg)
+			apiError(w, 409, expiredMsg)
+			return
+		}
+		state := a.store.Snapshot()
+		if err := checkBackupCapacity(a.store.paths, state); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
+		if err := checkRestartPorts(a.ports, state.Config); err != nil {
+			apiError(w, 409, err.Error())
+			return
+		}
+		if err := a.maintenance.schedule(id, "update"); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
+		a.onlineUpdate.setPhase("restarting", "")
+		if a.logs != nil {
+			a.logs.Add(LogEntry{Category: "admin", Action: "在线更新", Target: status.Version, OK: true, Message: "用户确认立即重启，正在应用已校验的更新包"})
+		}
+		jsonResponse(w, 202, map[string]any{
+			"message": "正在重启并应用更新，请稍后重新登录",
+			"phase":   "restarting",
+			"version": status.Version,
+		})
+		_ = http.NewResponseController(w).Flush()
+		a.maintenance.requestRestart()
+	}))
 }
 
 func (a *Admin) runOnlineUpdate(state State, version string, channel updateChannel) error {
@@ -507,13 +594,16 @@ func (a *Admin) runOnlineUpdate(state State, version string, channel updateChann
 	if err := checkRestartPorts(a.ports, state.Config); err != nil {
 		return err
 	}
-	if err := a.maintenance.schedule(id, "update"); err != nil {
-		return err
+	a.onlineUpdate.mu.Lock()
+	a.onlineUpdate.status.Phase = "ready_to_restart"
+	a.onlineUpdate.status.Error = ""
+	a.onlineUpdate.status.RetryAt = nil
+	if a.onlineUpdate.status.Total > 0 {
+		a.onlineUpdate.status.Downloaded = a.onlineUpdate.status.Total
 	}
-	a.onlineUpdate.setPhase("restarting", "")
+	a.onlineUpdate.mu.Unlock()
 	if a.logs != nil {
-		a.logs.Add(LogEntry{Category: "admin", Action: "在线更新", Target: release.Version, OK: true, Message: "更新包校验通过，已安排更新并重启"})
+		a.logs.Add(LogEntry{Category: "admin", Action: "在线更新", Target: release.Version, OK: true, Message: "更新包已下载并校验完成，等待手动重启生效"})
 	}
-	a.maintenance.requestRestart()
 	return nil
 }

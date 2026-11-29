@@ -351,25 +351,25 @@ const pages = [
     keywords: ['ai', 'AI 与集成', 'mcp', 'claude', 'agent', '智能体', 'token', 'MCP 授权']
   },
   {
-    title: '更新 (Updates)',
-    subtitle: '在线检查正式版 / Beta 更新、上传更新包与版本回滚',
-    path: '/updates',
-    icon: RefreshCw,
-    keywords: ['更新', '升级', '回滚', '版本', 'beta', 'stable', 'update']
-  },
-  {
-    title: '备份与恢复 (Backups)',
-    subtitle: '本地加密备份导出、恢复预检与 WebDAV 自动云备份',
-    path: '/backups',
-    icon: HardDriveDownload,
-    keywords: ['备份', '恢复', 'webdav', '迁移', '导出', 'backup']
-  },
-  {
-    title: '设置 (Settings)',
+    title: '系统设置 · 设置 (Settings)',
     subtitle: '系统参数、可信代理、出站代理与日志保留策略',
     path: '/settings',
     icon: Settings,
-    keywords: ['设置', '配置', '出站代理', '日志保留', 'settings']
+    keywords: ['设置', '系统设置', '配置', '出站代理', '日志保留', 'settings']
+  },
+  {
+    title: '系统设置 · 备份与恢复 (Backups)',
+    subtitle: '本地加密备份导出、恢复预检与 WebDAV 自动云备份',
+    path: '/settings/backups',
+    icon: HardDriveDownload,
+    keywords: ['备份', '系统设置', '恢复', 'webdav', '迁移', '导出', 'backup']
+  },
+  {
+    title: '系统设置 · 更新 (Updates)',
+    subtitle: '在线检查正式版 / Beta 更新、上传更新包与版本回滚',
+    path: '/settings/updates',
+    icon: RefreshCw,
+    keywords: ['更新', '系统设置', '升级', '回滚', '版本', 'beta', 'stable', 'update']
   },
   {
     title: '入口暴露总览 (Exposure)',
@@ -438,7 +438,7 @@ const actions = [
     keywords: ['检查更新', '升级版本', 'check update'],
     run: () => {
       closeCmdk()
-      router.push('/updates')
+      router.push('/settings/updates')
     }
   },
   {

@@ -331,9 +331,11 @@ try {
     'assistant/settings': ['模型接入点 · GateHome', ['AI 与集成']],
     'assistant/mcp': ['MCP 授权 · GateHome', ['AI 与集成']],
     mcp: ['MCP 授权 · GateHome', ['AI 与集成']],
-    updates: ['更新 · GateHome', ['版本更新与回滚']],
-    backups: ['备份与恢复 · GateHome', ['备份与恢复']],
-    settings: ['设置 · GateHome', ['设置']],
+    updates: ['更新 · GateHome', ['系统设置']],
+    backups: ['备份与恢复 · GateHome', ['系统设置']],
+    settings: ['系统设置 · GateHome', ['系统设置']],
+    'settings/backups': ['备份与恢复 · GateHome', ['系统设置']],
+    'settings/updates': ['更新 · GateHome', ['系统设置']],
     'settings/exposure': ['入口暴露总览 · GateHome', ['入口暴露总览']],
     'settings/security': ['账号安全 · GateHome', ['账号安全']]
   }
@@ -341,7 +343,9 @@ try {
     'firewall-logs': 'logs/firewall',
     'ip-blocks': 'logs/ip-blocks',
     traffic: 'statistics/traffic',
-    mcp: 'assistant/mcp'
+    mcp: 'assistant/mcp',
+    backups: 'settings/backups',
+    updates: 'settings/updates'
   }
   async function route(name) {
     const targetName = redirectTargets[name] || name
@@ -1255,13 +1259,18 @@ try {
     'statistics/traffic': 'statistics',
     'assistant/settings': 'assistant',
     'assistant/mcp': 'assistant',
-    mcp: 'assistant'
+    mcp: 'assistant',
+    'settings/backups': 'settings',
+    'settings/updates': 'settings',
+    backups: 'settings',
+    updates: 'settings'
   }
   for (const view of [
     'overview', 'routes', 'forwards', 'sunpanel', 'ddns', 'certificates', 'subscriptions', 'access',
     'firewall-logs', 'logs', 'logs/firewall', 'logs/ip-blocks', 'logs/system', 'ip-blocks',
     'statistics', 'statistics/traffic', 'traffic',
-    'assistant', 'assistant/settings', 'assistant/mcp', 'mcp', 'updates', 'backups', 'settings'
+    'assistant', 'assistant/settings', 'assistant/mcp', 'mcp',
+    'updates', 'backups', 'settings', 'settings/backups', 'settings/updates'
   ]) {
     await route(view)
     const expectedSidebar = canonicalSidebar[view] || view
@@ -1389,9 +1398,28 @@ try {
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
     }
+
+    await route('settings')
+    await settleAnimations()
+    const settingsTabs = page.locator('.system-settings-hub .hub-tabs')
+    const settingsBefore = await settingsTabs.boundingBox()
+    for (const [tabName, expectedHash] of [
+      ['备份与恢复', '#/settings/backups'],
+      ['更新', '#/settings/updates'],
+      ['设置', '#/settings']
+    ]) {
+      await settingsTabs.getByRole('tab', { name: tabName, exact: true }).click()
+      await page.waitForFunction(hash => window.location.hash === hash, expectedHash)
+      await settleAnimations()
+      const settingsAfter = await settingsTabs.boundingBox()
+      for (const k of ['x', 'y', 'width', 'height']) {
+        assert.ok(Math.abs(settingsBefore[k] - settingsAfter[k]) <= 1, `settings .hub-tabs ${k} shifted at width=${width} (${tabName}): ${settingsBefore[k]} vs ${settingsAfter[k]}`)
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${expectedHash} overflow at width=${width}`)
+    }
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
-  console.log('PASS fused hubs: Statistics+Traffic and Logs+Firewall+IP-Blocks keep 0px tab jitter and fit 320px/390px/1440px')
+  console.log('PASS fused hubs: Statistics, Logs, AI, and SystemSettings keep 0px tab jitter and fit 320px/390px/1440px')
   await page.getByRole('button', { name: '关闭此通知' }).evaluateAll(buttons => buttons.forEach(button => button.click()))
   await route('icons')
   await page.locator('.icons-page h1').waitFor()
@@ -1712,7 +1740,7 @@ try {
   assert.ok(await rows.filter({ hasText: '登录已过期' }).isVisible())
   await center.getByLabel('通知分类').selectOption('backup')
   await rows.filter({ hasText: 'WebDAV 定时备份' }).getByRole('link', { name: '查看详情' }).click()
-  await page.waitForURL('**/#/backups')
+  await page.waitForURL('**/#/settings/backups')
   await notificationTrigger.click()
   await popover.getByRole('link', { name: '查看全部通知' }).click()
   await center.getByLabel('搜索通知').fill('定时备份')
@@ -1774,9 +1802,9 @@ try {
   await monitoringGroup.click()
   await route('settings/security')
   assert.deepEqual(await expandedSidebarGroups(), ['监控与日志', '系统维护'])
-  assert.equal(await sidebarNav.getByRole('link', { name: '设置', exact: true }).getAttribute('aria-current'), 'location')
+  assert.equal(await sidebarNav.getByRole('link', { name: '系统设置', exact: true }).getAttribute('aria-current'), 'location')
   await page.reload()
-  await sidebarNav.getByRole('link', { name: '设置', exact: true }).waitFor()
+  await sidebarNav.getByRole('link', { name: '系统设置', exact: true }).waitFor()
   assert.deepEqual(await expandedSidebarGroups(), ['监控与日志', '系统维护'])
   await monitoringGroup.click()
   await route('firewall')
@@ -1819,14 +1847,14 @@ try {
         const toggle = group.getByRole('button')
         if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
       }
-      assert.equal(await navigation.getByRole('link').count(), 19)
+      assert.equal(await navigation.getByRole('link').count(), 17)
       if (width < 1024)
         assert.ok(await navigation.locator('.nav-link, .nav-section-title').evaluateAll(controls => controls.every(control => control.getBoundingClientRect().height >= 44)))
       if (theme === 'light') await page.waitForFunction(() => {
         const active = document.querySelector('.sidebar-nav .nav-link.active')
         return active && getComputedStyle(active).color !== 'rgb(255, 255, 255)'
       })
-      const settings = navigation.getByRole('link', { name: '设置', exact: true })
+      const settings = navigation.getByRole('link', { name: '系统设置', exact: true })
       await settings.scrollIntoViewIfNeeded()
       const bounds = await navigation.boundingBox()
       const last = await settings.boundingBox()
@@ -1846,7 +1874,7 @@ try {
       }
     }
   }
-  console.log('PASS sidebar: both themes, 19 links in five collapsible groups and 44px mobile targets from 320px to 1440px')
+  console.log('PASS sidebar: both themes, 17 links in five collapsible groups and 44px mobile targets from 320px to 1440px')
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const wireGuardSocket = createSocket('udp4')
@@ -1963,7 +1991,8 @@ try {
           published_at: new Date().toISOString(),
           update_available: true,
           checked_at: new Date().toISOString(),
-          release_url: 'https://github.com/Mo-SeTian/GateHome/releases/tag/v99.0.0'
+          release_url: 'https://github.com/Mo-SeTian/GateHome/releases/tag/v99.0.0',
+          release_notes: '## 本次更新\n- 支持在线查看更新日志弹窗\n- 支持安装完成后手动点击立即重启'
         }
       })
     })
@@ -1971,6 +2000,12 @@ try {
     await page.getByText('检测到更高的正式稳定版 v99.0.0').waitFor()
     assert.equal(checkedChannel, 'beta')
     assert.equal(await updateChannelSelect.inputValue(), 'stable')
+    await button('查看更新日志').click()
+    const changelogModal = page.getByRole('dialog', { name: /版本 v99\.0\.0 更新日志/ })
+    await changelogModal.waitFor()
+    await changelogModal.getByText('支持在线查看更新日志弹窗').waitFor()
+    await changelogModal.getByRole('button', { name: '关闭更新日志' }).click()
+    await changelogModal.waitFor({ state: 'hidden' })
     await page.unroute('**/api/maintenance/check-online-update')
   }
   await page.evaluate(() => { window.upgradeDocumentMarker = 'old document' })
@@ -1987,9 +2022,9 @@ try {
   const refreshed = page.waitForEvent('domcontentloaded')
   await button('刷新维护状态').click()
   await refreshed
-  await page.locator('.report-heading h1').waitFor()
+  await page.locator('.hub-heading h1').waitFor()
   assert.equal(await page.evaluate(() => window.upgradeDocumentMarker), undefined)
-  assert.equal(new URL(page.url()).hash, '#/updates')
+  assert.equal(new URL(page.url()).hash, '#/settings/updates')
   assert.equal(await page.locator('.brand-version').textContent(), 'v' + (await api('status')).version)
   await page.unroute('**/api/status')
   console.log('PASS update resource synchronization: a new server version reloads the document and preserves the current route')
@@ -2017,10 +2052,42 @@ try {
   await loginPage.locator('#admin-username').fill('test-admin-renamed')
   await loginPage.locator('#admin-password').fill(secret)
   await loginPage.locator('.login-form button[type=submit]').click()
-  await loginPage.locator('.report-heading h1').waitFor()
-  assert.equal(new URL(loginPage.url()).hash, '#/updates')
+  await loginPage.locator('.hub-heading h1').waitFor()
+  await loginPage.waitForFunction(() => window.location.hash === '#/settings/updates')
+  let applyOnlineCalls = 0
+  await loginPage.route('**/api/maintenance', route =>
+    route.fulfill({
+      json: {
+        version: runningStatus.version,
+        platform: 'linux/amd64',
+        can_apply: true,
+        busy: false,
+        max_update_bytes: 128 * 1024 * 1024,
+        max_backup_bytes: 256 * 1024 * 1024
+      }
+    })
+  )
+  await loginPage.route('**/api/maintenance/online-update-status', route =>
+    route.fulfill({
+      json: { channel: 'stable', phase: 'ready_to_restart', version: '99.0.0', downloaded: 1024, total: 1024 }
+    })
+  )
+  await loginPage.route('**/api/maintenance/apply-online-update', route => {
+    applyOnlineCalls++
+    return route.fulfill({
+      status: 202,
+      json: { message: '正在重启并应用更新，请稍后重新登录', phase: 'restarting', version: '99.0.0' }
+    })
+  })
+  await loginPage.getByRole('button', { name: '刷新维护状态' }).click()
+  const restartNowBtn = loginPage.getByRole('button', { name: '立即重启', exact: true })
+  await restartNowBtn.waitFor()
+  assert.equal(new URL(loginPage.url()).hash, '#/settings/updates')
+  await restartNowBtn.click()
+  await loginPage.waitForFunction(() => window.location.hash.startsWith('#/login'))
+  assert.equal(applyOnlineCalls, 1)
   await loginContext.close()
-  console.log('PASS restart login: readiness polling reloads stale resources before login and retains the update redirect')
+  console.log('PASS restart login & deferred update restart: ready_to_restart stays active until clicking 立即重启')
 
   await route('assistant/settings')
   await page.getByLabel('接入点名称').fill('测试模型')

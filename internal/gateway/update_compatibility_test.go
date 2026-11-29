@@ -65,6 +65,32 @@ func TestUpdatesRemainAvailableWithoutHistory(t *testing.T) {
 				if !history && strings.Contains(response.Body.String(), "先备份") {
 					t.Fatal("legacy update promised an unavailable history backup")
 				}
+				if online {
+					deadline := time.Now().Add(3 * time.Second)
+					for {
+						statusResp := adminRequest(h, "GET", "/api/maintenance/online-update-status", nil, cookie, "")
+						var status onlineUpdateStatus
+						if statusResp.Code == 200 && json.Unmarshal(statusResp.Body.Bytes(), &status) == nil && status.Phase == "ready_to_restart" {
+							break
+						}
+						if time.Now().After(deadline) {
+							t.Fatalf("online update did not reach ready_to_restart: %s", statusResp.Body.String())
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+					select {
+					case <-m.RestartSignal():
+						t.Fatal("online update restarted automatically without user confirmation")
+					default:
+					}
+					if _, err := os.Stat(filepath.Join(m.dir, "operation.json")); !os.IsNotExist(err) {
+						t.Fatal("operation.json was written before user confirmed restart")
+					}
+					applyResp := adminRequest(h, "POST", "/api/maintenance/apply-online-update", map[string]string{}, cookie, "")
+					if applyResp.Code != 202 {
+						t.Fatalf("apply-online-update failed: HTTP %d (%s)", applyResp.Code, applyResp.Body.String())
+					}
+				}
 				select {
 				case <-m.RestartSignal():
 				case <-time.After(3 * time.Second):

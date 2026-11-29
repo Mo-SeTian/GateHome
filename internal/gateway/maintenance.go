@@ -95,6 +95,27 @@ func (m *Maintenance) verifiedUpdateStage(id, version string) bool {
 	return err == nil && hex.EncodeToString(sum[:]) == m.stage.Digest
 }
 
+// refreshStageExpiry validates an already-staged artifact on disk and resets its TTL so manual confirmation stays valid.
+func (m *Maintenance) refreshStageExpiry(id, kind string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.busy || m.stage == nil || m.stage.ID != id || m.stage.Kind != kind || m.stage.Digest == "" {
+		return false
+	}
+	if kind == "update" {
+		binary, err := os.ReadFile(filepath.Join(m.dir, "update-staged"))
+		if err != nil {
+			return false
+		}
+		sum := sha256.Sum256(binary)
+		if hex.EncodeToString(sum[:]) != m.stage.Digest {
+			return false
+		}
+	}
+	m.stage.Created = time.Now()
+	return true
+}
+
 func (m *Maintenance) inspectUpdateVersion(data []byte, expectedVersion string) (map[string]any, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

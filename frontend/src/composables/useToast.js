@@ -16,7 +16,7 @@ try { cursor = localStorage.getItem(CURSOR_KEY) } catch { /* storage disabled */
 
 const faultEventMeta = {
   upstream: { category: 'upstream', path: '/runtime' },
-  backup: { category: 'backup', path: '/backups' },
+  backup: { category: 'backup', path: '/settings/backups' },
   certificate: { category: 'cert', path: '/certificates', warnType: 'warning' },
   ddns: { category: 'ddns', path: '/ddns' },
   mihomo: { category: 'mihomo', path: '/mihomo' },
@@ -79,7 +79,7 @@ function detectPath(category) {
   switch (category) {
     case 'waf': return '/firewall'
     case 'ddns': return '/ddns'
-    case 'backup': return '/backups'
+    case 'backup': return '/settings/backups'
     case 'cert': return '/certificates'
     case 'mihomo': return '/mihomo'
     case 'upstream': return '/runtime'

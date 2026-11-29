@@ -60,7 +60,7 @@ import { useRoute } from 'vue-router'
 import { 
   House, GitFork, X, ChevronDown, Sparkles, LayoutDashboard, Network, ArrowLeftRight, Compass, Images,
   Globe, Lock, Download, ShieldAlert, ScrollText,
-  Bell, BarChart3, Activity, RefreshCw, HardDriveDownload, Settings
+  Bell, BarChart3, Activity, Settings
 } from 'lucide-vue-next'
 import { useAppStore } from '@/composables/useAppStore'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
@@ -82,7 +82,7 @@ const groups = [
     ['/logs', '日志与拦截', ScrollText], ['/statistics', '数据统计', BarChart3]
   ] },
   { label: '系统维护', icon: Settings, items: [
-    ['/assistant', 'AI 与集成', Sparkles], ['/updates', '更新', RefreshCw], ['/backups', '备份与恢复', HardDriveDownload], ['/settings', '设置', Settings]
+    ['/assistant', 'AI 与集成', Sparkles], ['/settings', '系统设置', Settings]
   ] }
 ]
 const groupPreferenceKey = 'gh_sidebar_expanded_groups'

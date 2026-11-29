@@ -1,9 +1,12 @@
 <template>
-  <div class="report-page animate-fade-in">
-    <header class="report-heading">
+  <div class="report-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>版本更新与回滚</h1>
       <button class="btn btn-secondary" :disabled="!!busy || loading" @click="reload">刷新维护状态</button>
     </header>
+    <div v-else class="embedded-actions">
+      <button class="btn btn-secondary btn-sm" :disabled="!!busy || loading" @click="reload">刷新维护状态</button>
+    </div>
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <p v-if="maintenance && !maintenance.can_apply" class="report-warning">
       当前启动器支持检查更新包，执行更新需要支持维护的 Linux 或 Docker 启动方式。
@@ -48,6 +51,7 @@
             :disabled="
               !!busy ||
               active ||
+              isReadyToRestart ||
               !release?.update_available ||
               !maintenance?.can_apply ||
               !capacity?.can_proceed ||
@@ -55,7 +59,20 @@
             "
             @click="updateOnline"
           >
-            {{ gatewayStatus?.update_history_available ? '备份并在线更新' : '在线更新并重启' }}</button
+            {{
+              isReadyToRestart && job?.version === release?.version
+                ? '已下载就绪，待重启'
+                : gatewayStatus?.update_history_available
+                  ? '备份并在线更新'
+                  : '在线更新'
+            }}</button
+          ><button
+            v-if="release?.version"
+            type="button"
+            class="btn btn-secondary"
+            @click="openChangelog"
+          >
+            查看更新日志</button
           ><a
             v-if="releaseURL"
             class="btn btn-secondary"
@@ -66,9 +83,31 @@
           >
         </div>
         <p class="report-note">
-          确认后将下载、校验并安排安装重启。新程序启动检查失败时由启动器回滚；不把下载入队显示为更新成功。
+          确认后将下载并校验安装包；就绪后需手动点击「立即重启」才会安装并重启服务。新程序启动检查失败时由启动器回滚。
         </p>
-        <div v-if="job?.phase" class="online-job" role="status" aria-live="polite">
+        <div v-if="isReadyToRestart" class="ready-restart-banner" role="status" aria-live="polite">
+          <div class="ready-restart-copy">
+            <strong>v{{ job.version }} 更新包已安装就绪，等待重启生效</strong>
+            <p class="report-note">
+              安装包已完成 SHA-256 校验与启动预检，当前服务仍在正常运行。点击右侧按钮后将立即重启并切换至新版本。
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-primary ready-restart-btn"
+            :disabled="
+              !!busy ||
+              active ||
+              !maintenance?.can_apply ||
+              !capacity?.can_proceed ||
+              gatewayStatus?.maintenance_busy
+            "
+            @click="applyOnlineUpdate"
+          >
+            {{ busy === 'apply-online' ? '正在安排重启…' : '立即重启' }}
+          </button>
+        </div>
+        <div v-else-if="job?.phase" class="online-job" role="status" aria-live="polite">
           <strong
             >{{ maintenancePhase(job.phase) }} · {{ job.channel === 'beta' ? 'Beta' : '正式版' }} v{{
               job.version
@@ -145,7 +184,7 @@
       >
     </div>
     <SpotlightCard class="report-panel"
-      ><div class="report-heading">
+      ><div class="report-heading history-header">
         <h2>更新前备份与历史回滚</h2>
         <button class="btn btn-secondary btn-sm" :disabled="historyLoading" @click="readHistory">
           刷新历史
@@ -202,12 +241,47 @@
       </ReportTableScroll>
       <p v-else class="report-empty">{{ historyLoading ? '正在读取更新历史…' : '暂无更新前备份' }}</p>
     </SpotlightCard>
+    <dialog
+      ref="changelogDialog"
+      class="report-dialog changelog-dialog"
+      aria-labelledby="changelog-title"
+      @cancel.prevent="closeChangelog"
+      @click="onChangelogBackdrop"
+    >
+      <header>
+        <div class="changelog-head-copy">
+          <h2 id="changelog-title">版本 v{{ release?.version || '—' }} 更新日志</h2>
+          <p v-if="release?.version" class="report-note">
+            {{ release.channel === 'beta' ? 'Beta 公测版' : '正式稳定版' }} · 发布于 {{ reportDate(release.published_at) }}
+          </p>
+        </div>
+        <button type="button" class="close-modal-btn" aria-label="关闭更新日志" @click="closeChangelog">
+          ✕
+        </button>
+      </header>
+      <div class="changelog-body">
+        <div v-if="renderedChangelog" class="changelog-markdown" v-html="renderedChangelog" />
+        <p v-else class="changelog-empty">该版本暂未提供更新日志说明。</p>
+      </div>
+      <footer>
+        <a
+          v-if="releaseURL"
+          class="btn btn-secondary"
+          :href="releaseURL"
+          target="_blank"
+          rel="noopener noreferrer"
+          >在 GitHub 查看完整发布页</a
+        >
+        <button type="button" class="btn btn-primary" @click="closeChangelog">关闭</button>
+      </footer>
+    </dialog>
   </div>
 </template>
 <script setup>
 import ReportTableScroll from '@/components/ReportTableScroll.vue'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import MarkdownIt from 'markdown-it'
 import SpotlightCard from '@/components/SpotlightCard.vue'
 import BackupCapacity from '@/components/BackupCapacity.vue'
 import MaintenancePreview from '@/components/MaintenancePreview.vue'
@@ -219,12 +293,15 @@ import { useSession } from '@/composables/useSession'
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
 import SecretInput from '@/components/SecretInput.vue'
+defineProps({ embedded: { type: Boolean, default: false } })
 const { gatewayStatus, gatewayVersion, refreshStatus, refreshConfig, saveConfig, isSavingConfig } =
     useGatewayStatus(),
   { endSession } = useSession()
 const router = useRouter(),
   toast = useToast(),
   controller = new AbortController()
+const changelogMarkdown = new MarkdownIt({ html: false, breaks: true }).disable(['image', 'link'])
+const changelogDialog = ref(null)
 const maintenance = ref(null),
   capacity = ref(null),
   capacityLoading = ref(false),
@@ -246,6 +323,11 @@ const history = ref(null),
   file = ref(null),
   preview = ref(null)
 const active = computed(() => onlineUpdateActive(job.value?.phase))
+const isReadyToRestart = computed(() => job.value?.phase === 'ready_to_restart')
+const renderedChangelog = computed(() => {
+  const source = String(release.value?.release_notes || '').trim()
+  return source ? changelogMarkdown.render(source) : ''
+})
 const releaseURL = computed(() => {
   try {
     const url = new URL(release.value?.release_url)
@@ -304,16 +386,18 @@ async function loginAgain(message) {
   preview.value = null
   githubToken.value = undefined
   endSession()
-  await router.replace({ name: 'Login', query: { redirect: '/updates' } })
+  await router.replace({ name: 'Login', query: { redirect: '/settings/updates' } })
   toast.info(message)
 }
 async function poll() {
   const generation = ++pollGeneration
   clearTimeout(timer)
+  let nextPhase = ''
   try {
     const result = await maintenanceApi.onlineStatus(controller.signal)
     if (controller.signal.aborted || generation !== pollGeneration) return
     job.value = result
+    nextPhase = result?.phase || ''
     pollError.value = ''
     if (onlineUpdateActive(result.phase) && ['stable', 'beta'].includes(result.channel)) {
       channel.value = result.channel
@@ -324,7 +408,13 @@ async function poll() {
   } catch (err) {
     if (!controller.signal.aborted && generation === pollGeneration) pollError.value = err.message
   } finally {
-    if (!controller.signal.aborted && generation === pollGeneration && !leaving && !document.hidden)
+    if (
+      !controller.signal.aborted &&
+      generation === pollGeneration &&
+      !leaving &&
+      !document.hidden &&
+      nextPhase !== 'ready_to_restart'
+    )
       timer = setTimeout(poll, active.value ? 1200 : 5000)
   }
 }
@@ -376,11 +466,21 @@ async function checkUpdate() {
     }
   })
 }
+function openChangelog() {
+  if (!release.value?.version) return
+  changelogDialog.value?.showModal()
+}
+function closeChangelog() {
+  if (changelogDialog.value?.open) changelogDialog.value.close()
+}
+function onChangelogBackdrop(event) {
+  if (event.target === changelogDialog.value) closeChangelog()
+}
 async function updateOnline() {
   if (
     !release.value?.update_available ||
     !confirm(
-      `更新到 ${channel.value === 'beta' ? 'Beta ' : ''}v${release.value.version}？确认后将下载、校验并安装，服务会重启。请确认已保存当前数据。`
+      `下载并校验 ${channel.value === 'beta' ? 'Beta ' : ''}v${release.value.version}？下载完成后不会立即重启，您可在确认就绪后手动点击「立即重启」。`
     )
   )
     return
@@ -388,9 +488,16 @@ async function updateOnline() {
     const result = await maintenanceApi.updateOnline(channel.value, release.value.version)
     if (!controller.signal.aborted) {
       job.value = result
-      toast.info('在线更新已开始，请等待实际维护结果')
+      toast.info('在线更新包下载已开始，校验就绪后等待您确认重启')
       await poll()
     }
+  })
+}
+async function applyOnlineUpdate() {
+  if (!isReadyToRestart.value) return
+  await action('apply-online', async () => {
+    const result = await maintenanceApi.applyOnlineUpdate()
+    await loginAgain(result.message || '正在重启并应用更新，请稍后重新登录')
   })
 }
 function selectFile(event) {
@@ -455,6 +562,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onUpdatesVisibility)
+  closeChangelog()
   controller.abort()
   clearTimeout(timer)
   pollGeneration++
@@ -511,6 +619,101 @@ label:not(.toggle-row) {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
+.ready-restart-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  background: rgba(16, 185, 129, 0.08);
+}
+.ready-restart-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ready-restart-copy strong {
+  color: var(--ok);
+  font-size: 13.5px;
+}
+.ready-restart-copy p {
+  margin: 0;
+}
+.ready-restart-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.history-header .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.changelog-dialog {
+  width: min(640px, calc(100vw - 24px)) !important;
+}
+.changelog-head-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.changelog-body {
+  padding: 20px 24px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+.changelog-empty {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin: 12px 0;
+}
+.changelog-markdown {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.changelog-markdown :deep(h1),
+.changelog-markdown :deep(h2),
+.changelog-markdown :deep(h3),
+.changelog-markdown :deep(h4) {
+  color: var(--ink);
+  font-weight: 700;
+  margin: 14px 0 8px;
+}
+.changelog-markdown :deep(h1) { font-size: 16px; }
+.changelog-markdown :deep(h2) { font-size: 14.5px; }
+.changelog-markdown :deep(h3) { font-size: 13.5px; }
+.changelog-markdown :deep(*:first-child) { margin-top: 0; }
+.changelog-markdown :deep(*:last-child) { margin-bottom: 0; }
+.changelog-markdown :deep(p) { margin: 8px 0; }
+.changelog-markdown :deep(ul),
+.changelog-markdown :deep(ol) {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+.changelog-markdown :deep(li) { margin: 4px 0; }
+.changelog-markdown :deep(code) {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--strip-bg);
+  color: var(--ink);
+}
+.changelog-markdown :deep(pre) {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--strip-bg);
+  overflow-x: auto;
+}
+.changelog-markdown :deep(pre code) {
+  padding: 0;
+  background: transparent;
+}
 progress {
   width: 100%;
   accent-color: var(--brand);
@@ -522,6 +725,19 @@ progress {
 @media (max-width: 850px) {
   .updates-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .ready-restart-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ready-restart-btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .changelog-body {
+    padding: 16px;
   }
 }
 </style>

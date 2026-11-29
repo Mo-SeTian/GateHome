@@ -1,11 +1,16 @@
 <template>
-  <div class="report-page animate-fade-in">
-    <header class="report-heading">
+  <div class="report-page" :class="{ 'animate-fade-in': !embedded }">
+    <header v-if="!embedded" class="report-heading">
       <h1>设置</h1>
       <button class="btn btn-secondary" :disabled="loading || isSavingConfig" @click="reload">
         重新读取
       </button>
     </header>
+    <div v-else class="embedded-actions">
+      <button class="btn btn-secondary btn-sm" :disabled="loading || isSavingConfig" @click="reload">
+        重新读取
+      </button>
+    </div>
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
     <RestartNotice />
     <form v-if="draft" class="settings-layout" @submit.prevent="save">
@@ -162,7 +167,7 @@
             </dd>
           </dl>
           <div class="report-actions">
-            <RouterLink class="btn btn-secondary" to="/updates">版本与更新</RouterLink
+            <RouterLink class="btn btn-secondary" to="/settings/updates">版本与更新</RouterLink
             ><a class="btn btn-secondary" href="/legacy/">旧版控制台</a><button
               type="button"
               class="btn btn-secondary"
@@ -202,6 +207,7 @@ import { useAppStore } from '@/composables/useAppStore'
 import { useSession } from '@/composables/useSession'
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
+defineProps({ embedded: { type: Boolean, default: false } })
 const { gatewayStatus, gatewayVersion, isSavingConfig, refreshConfig, refreshStatus, saveConfig } =
   useGatewayStatus()
 const { themePreference, setTheme } = useAppStore(),

@@ -64,7 +64,7 @@ func TestSecurityAuditAllAdminEndpointsRequireSession(t *testing.T) {
 		{"POST", "/api/maintenance/backup"}, {"POST", "/api/maintenance/inspect-update"},
 		{"POST", "/api/maintenance/inspect-backup"}, {"POST", "/api/maintenance/apply-update"},
 		{"POST", "/api/maintenance/apply-restore"},
-		{"POST", "/api/maintenance/check-online-update"}, {"POST", "/api/maintenance/download-online-update"}, {"GET", "/api/maintenance/online-update-status"},
+		{"POST", "/api/maintenance/check-online-update"}, {"POST", "/api/maintenance/download-online-update"}, {"POST", "/api/maintenance/apply-online-update"}, {"GET", "/api/maintenance/online-update-status"},
 		{"POST", "/api/service-discovery"}, {"GET", "/api/service-discovery/missing"}, {"POST", "/api/service-discovery/missing/cancel"}, {"GET", "/api/service-discovery/missing/icon/80"},
 		{"POST", "/api/route-images/upload"}, {"POST", "/api/route-images/import"}, {"GET", "/api/route-images/missing"}, {"HEAD", "/api/route-images/missing"},
 	}

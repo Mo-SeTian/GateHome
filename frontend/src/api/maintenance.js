@@ -7,6 +7,7 @@ export const maintenanceApi = {
   checkRelease: (channel, signal) => post('/api/maintenance/check-online-update', { channel }, { signal }),
   onlineStatus: (signal) => request('/api/maintenance/online-update-status', { signal }),
   updateOnline: (channel, version) => post('/api/maintenance/download-online-update', { channel, version }),
+  applyOnlineUpdate: () => post('/api/maintenance/apply-online-update', {}),
   inspect: (kind, file, password, signal) => {
     const body = new FormData()
     body.append('file', file)
@@ -57,7 +58,8 @@ export function maintenancePhase(phase) {
     {
       checking: '正在检查发行版本',
       downloading: '正在下载更新包',
-      verifying: '正在校验与安排更新',
+      verifying: '正在校验安装包',
+      ready_to_restart: '已安装就绪，等待重启',
       restarting: '已安排重启',
       error: '更新失败',
       snapshot: '正在生成一致快照',

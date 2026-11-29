@@ -152,22 +152,30 @@ const routes = [
     redirect: to => ({ path: '/assistant/mcp', query: to.query })
   },
   {
-    path: '/updates',
+    path: '/settings',
+    name: 'Settings',
+    component: () => import('@/views/SystemSettingsHubView.vue'),
+    meta: { title: '系统设置', icon: 'Settings', settingsTab: 'settings' }
+  },
+  {
+    path: '/settings/backups',
+    name: 'Backups',
+    component: () => import('@/views/SystemSettingsHubView.vue'),
+    meta: { title: '备份与恢复', icon: 'HardDriveDownload', settingsTab: 'backups' }
+  },
+  {
+    path: '/settings/updates',
     name: 'Updates',
-    component: () => import('@/views/UpdatesView.vue'),
-    meta: { title: '更新', icon: 'RefreshCw' }
+    component: () => import('@/views/SystemSettingsHubView.vue'),
+    meta: { title: '更新', icon: 'RefreshCw', settingsTab: 'updates' }
   },
   {
     path: '/backups',
-    name: 'Backups',
-    component: () => import('@/views/BackupsView.vue'),
-    meta: { title: '备份与恢复', icon: 'HardDriveDownload' }
+    redirect: to => ({ path: '/settings/backups', query: to.query })
   },
   {
-    path: '/settings',
-    name: 'Settings',
-    component: () => import('@/views/SettingsView.vue'),
-    meta: { title: '设置', icon: 'Settings' }
+    path: '/updates',
+    redirect: to => ({ path: '/settings/updates', query: to.query })
   },
 
   {
