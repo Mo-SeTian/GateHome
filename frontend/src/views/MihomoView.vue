@@ -137,6 +137,15 @@
       />
     </section>
 
+    <!-- Tab 1: Historical Analytics & Rule Chain Flow -->
+    <section v-show="activeTab === 'analytics'" class="tab-section" role="tabpanel" aria-label="流量统计">
+      <MihomoAnalytics
+        v-if="status"
+        :status="status"
+        :active="activeTab === 'analytics'"
+      />
+    </section>
+
     <!-- Tab 1: Proxy Groups & Nodes -->
     <section v-show="activeTab === 'groups'" class="tab-section" role="tabpanel" aria-label="策略组与节点">
       <div class="section-toolbar">
@@ -1444,6 +1453,7 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  BarChart3,
   CheckCircle2,
   ChevronDown,
   Copy,
@@ -1479,6 +1489,7 @@ import MihomoCustomYaml from '@/components/MihomoCustomYaml.vue'
 import MihomoConnections from '@/components/MihomoConnections.vue'
 import MihomoRuleSets from '@/components/MihomoRuleSets.vue'
 import MihomoOverview from '@/components/MihomoOverview.vue'
+import MihomoAnalytics from '@/components/MihomoAnalytics.vue'
 import { adminApi } from '@/api/admin'
 import { copyText as copyToClipboard } from '@/api/clipboard'
 import { formatBytes } from '@/api/reports'
@@ -1499,6 +1510,7 @@ const modes = [
 
 const tabs = [
   { id: 'overview', label: '概览', icon: LayoutDashboard },
+  { id: 'analytics', label: '流量统计', icon: BarChart3 },
   { id: 'groups', label: '策略组与节点', icon: Layers },
   { id: 'rules', label: '自定义分流', icon: GitBranch },
   { id: 'connections', label: '连接', icon: Activity },

@@ -169,6 +169,8 @@ func (m *mihomoManager) statusSnapshot() mihomoStatusResponse {
 func (a *Admin) mihomoRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/mihomo/status", a.requireAuth(a.handleMihomoStatus))
 	mux.HandleFunc("GET /api/mihomo/telemetry", a.requireAuth(a.handleMihomoTelemetry))
+	mux.HandleFunc("GET /api/mihomo/analytics", a.requireAuth(a.handleMihomoAnalytics))
+	mux.HandleFunc("DELETE /api/mihomo/analytics", a.requireAuth(a.handleMihomoAnalyticsClear))
 	mux.HandleFunc("PUT /api/mihomo/settings", a.requireAuth(a.handleMihomoSettings))
 	mux.HandleFunc("POST /api/mihomo/start", a.requireAuth(a.handleMihomoStart))
 	mux.HandleFunc("POST /api/mihomo/stop", a.requireAuth(a.handleMihomoStop))
@@ -1867,6 +1869,22 @@ func (a *Admin) handleMihomoTelemetry(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	jsonResponse(w, 200, a.mihomo.Telemetry(ctx))
+}
+
+func (a *Admin) handleMihomoAnalytics(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	includeZero := q.Get("include_zero") == "1" || strings.EqualFold(q.Get("include_zero"), "true")
+	jsonResponse(w, 200, a.mihomo.QueryAnalytics(q.Get("range"), q.Get("rule"), includeZero))
+}
+
+func (a *Admin) handleMihomoAnalyticsClear(w http.ResponseWriter, r *http.Request) {
+	if a.mihomo.analytics != nil {
+		if err := a.mihomo.analytics.Clear(); err != nil {
+			apiError(w, 500, err.Error())
+			return
+		}
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
 }
 
 func (a *Admin) handleMihomoCheckCoreUpdate(w http.ResponseWriter, r *http.Request) {

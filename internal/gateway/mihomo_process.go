@@ -87,6 +87,7 @@ type mihomoManager struct {
 	telemetryMu       sync.Mutex
 	lastTrafficSample mihomoTrafficSample
 	lastCPUSample     mihomoCPUSample
+	analytics         *mihomoAnalyticsStore
 
 	ctrlBaseURL        string        // optional override for tests
 	ctrlSecret         string        // optional override for tests
@@ -115,6 +116,7 @@ func newMihomoManager(paths StoragePaths, store *Store, adminPort int) *mihomoMa
 		adminPort: adminPort,
 		cfg:       cfg,
 		lastError: lastErr,
+		analytics: newMihomoAnalyticsStore(dir),
 	}
 }
 
@@ -418,6 +420,7 @@ func (m *mihomoManager) startWithLifecycleHeld() error {
 			}
 			m.mu.Unlock()
 			m.notifyAlert("mihomo-core", "mihomo", "Mihomo 核心", false, "", "Mihomo 核心已恢复运行", time.Now())
+			m.startAnalyticsCollector()
 			return nil
 		}
 		readyErr = err
@@ -443,6 +446,7 @@ func (m *mihomoManager) Stop() error {
 }
 
 func (m *mihomoManager) stopWithLifecycleHeld() error {
+	m.stopAnalyticsCollector()
 	m.mu.Lock()
 	cmd := m.cmd
 	waitDone := m.waitDone

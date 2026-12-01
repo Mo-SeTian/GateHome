@@ -2539,6 +2539,81 @@ try {
   assert.equal(await sourceViewer.getAttribute('aria-readonly'), 'true')
   assert.ok((await sourceViewer.locator('.tok-key').count()) > 0)
 
+  // Verify Mihomo Analytics tab & interactive Rule Chain Flow
+  await page.route('**/api/mihomo/analytics?*', async (reqRoute) => {
+    const reqUrl = new URL(reqRoute.request().url())
+    const rf = reqUrl.searchParams.get('rule') || ''
+    const includeZero = reqUrl.searchParams.get('include_zero') === '1'
+    const allDomains = [
+      { name: 'rr3.googlevideo.com', sub: 'YouTube 流媒体', proxy: '香港 IEPL 01', is_direct: false, rule: 'GEOSITE,youtube', rule_key: 'GEOSITE,youtube', upload: 188000000, download: 6180000000, total: 6368000000, share: 100, connections: 4820, last_seen: Math.floor(Date.now() / 1000) },
+      { name: 'upos-sz.bilivideo.com', sub: 'Bilibili CDN', proxy: 'DIRECT', is_direct: true, rule: 'GEOIP,CN', rule_key: 'GEOIP,CN', upload: 590000000, download: 5920000000, total: 6510000000, share: 98, connections: 19430, last_seen: Math.floor(Date.now() / 1000) }
+    ]
+    const allRegions = [
+      { name: '香港', proxy: '香港 IEPL 01', is_direct: false, rule: 'GEOSITE,youtube', rule_key: 'GEOSITE,youtube', upload: 188000000, download: 6180000000, total: 6368000000, share: 100, connections: 4820, last_seen: Math.floor(Date.now() / 1000) }
+    ]
+    const chainRules = [
+      { key: 'GEOSITE,youtube', label: 'GEOSITE,youtube', upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820, path_text: 'GEOSITE,youtube → 媒体分流 → 香港自动测速组 → 香港 IEPL 01' },
+      { key: 'GEOIP,CN', label: 'GEOIP,CN', upload: 590000000, download: 5920000000, total: 6510000000, connections: 19430, path_text: 'GEOIP,CN → DIRECT' }
+    ]
+    const chainNodes = [
+      { id: 'R:GEOSITE,youtube', layer: 0, type: 'rule', title: 'GEOSITE,youtube', rule_key: 'GEOSITE,youtube', upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820, rules: ['GEOSITE,youtube'] },
+      { id: 'R:GEOIP,CN', layer: 0, type: 'rule', title: 'GEOIP,CN', rule_key: 'GEOIP,CN', upload: 590000000, download: 5920000000, total: 6510000000, connections: 19430, rules: ['GEOIP,CN'] },
+      { id: 'G:1:媒体分流', layer: 1, type: 'group', title: '媒体分流', upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820, rules: ['GEOSITE,youtube'] },
+      { id: 'G:2:香港自动测速组', layer: 2, type: 'group', title: '香港自动测速组', upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820, rules: ['GEOSITE,youtube'] },
+      { id: 'P:香港 IEPL 01', layer: 3, type: 'proxy', title: '香港 IEPL 01', upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820, rules: ['GEOSITE,youtube'] },
+      { id: 'P:DIRECT', layer: 3, type: 'direct', title: 'DIRECT', upload: 590000000, download: 5920000000, total: 6510000000, connections: 19430, rules: ['GEOIP,CN'] }
+    ]
+    const chainLinks = [
+      { id: 'l1', source: 'R:GEOSITE,youtube', target: 'G:1:媒体分流', kind: 'group', rules: ['GEOSITE,youtube'], upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820 },
+      { id: 'l2', source: 'G:1:媒体分流', target: 'G:2:香港自动测速组', kind: 'group', rules: ['GEOSITE,youtube'], upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820 },
+      { id: 'l3', source: 'G:2:香港自动测速组', target: 'P:香港 IEPL 01', kind: 'proxy', rules: ['GEOSITE,youtube'], upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820 },
+      { id: 'l4', source: 'R:GEOIP,CN', target: 'P:DIRECT', kind: 'direct', rules: ['GEOIP,CN'], upload: 590000000, download: 5920000000, total: 6510000000, connections: 19430 }
+    ]
+    if (includeZero) {
+      chainRules.push({ key: 'DOMAIN,unused.test', label: 'DOMAIN,unused.test', path_text: 'DOMAIN,unused.test → DIRECT（暂无流量）', is_zero: true, upload: 0, download: 0, total: 0, connections: 0 })
+      chainNodes.push({ id: 'R:DOMAIN,unused.test', layer: 0, type: 'zero', title: 'DOMAIN,unused.test', rule_key: 'DOMAIN,unused.test', is_zero: true, upload: 0, download: 0, total: 0, connections: 0, rules: ['DOMAIN,unused.test'] })
+      chainLinks.push({ id: 'l5', source: 'R:DOMAIN,unused.test', target: 'P:DIRECT', kind: 'zero', is_zero: true, rules: ['DOMAIN,unused.test'], upload: 0, download: 0, total: 0, connections: 0 })
+    }
+    await reqRoute.fulfill({
+      json: {
+        range: reqUrl.searchParams.get('range') || '24h',
+        rule_filter: rf,
+        include_zero: includeZero,
+        collector: { running: true, interval_seconds: 2, retention_days: 7, db_bytes: 4096, last_collected_at: new Date().toISOString(), active_connections: 12 },
+        summary: { upload_total: 778000000, download_total: 12100000000, total_bytes: 12878000000, proxy_bytes: 6368000000, direct_bytes: 6510000000, proxy_ratio: 49.4, connections: 24250, active_connections: 12, unique_domains: 2, active_rules: 2, peak_rx_rate: 12500000, peak_tx_rate: 1200000 },
+        trend: [
+          { at: new Date(Date.now() - 3600000).toISOString(), label: '10:00', upload: 120000000, download: 3200000000 },
+          { at: new Date().toISOString(), label: '11:00', upload: 658000000, download: 8900000000 }
+        ],
+        outbounds: [
+          { name: 'DIRECT', is_direct: true, upload: 590000000, download: 5920000000, total: 6510000000, connections: 19430, ratio: 50.6 },
+          { name: '香港 IEPL 01', is_direct: false, upload: 188000000, download: 6180000000, total: 6368000000, connections: 4820, ratio: 49.4 }
+        ],
+        chain_flow: { max_layer: 3, rules: chainRules, nodes: chainNodes, links: chainLinks },
+        domains: rf ? allDomains.filter(d => d.rule_key === rf) : allDomains,
+        rules: chainRules.filter(r => !r.is_zero).map(r => ({ name: r.key, proxy: r.key === 'GEOIP,CN' ? 'DIRECT' : '香港 IEPL 01', is_direct: r.key === 'GEOIP,CN', rule: r.path_text, rule_key: r.key, upload: r.upload, download: r.download, total: r.total, share: 100, connections: r.connections, last_seen: Math.floor(Date.now() / 1000) })),
+        regions: rf ? allRegions.filter(r => r.rule_key === rf) : allRegions,
+        clients: [{ name: '192.168.10.21', proxy: '香港 IEPL 01', is_direct: false, rule: 'GEOSITE,youtube', rule_key: 'GEOSITE,youtube', upload: 188000000, download: 6180000000, total: 6368000000, share: 100, connections: 4820, last_seen: Math.floor(Date.now() / 1000) }],
+        ips: [{ name: '142.250.199.78', sub: '香港', proxy: '香港 IEPL 01', is_direct: false, rule: 'GEOSITE,youtube', rule_key: 'GEOSITE,youtube', upload: 188000000, download: 6180000000, total: 6368000000, share: 100, connections: 4820, last_seen: Math.floor(Date.now() / 1000) }]
+      }
+    })
+  })
+  await mihomoPage.getByRole('tab', { name: '流量统计', exact: true }).click()
+  const analyticsTab = mihomoPage.locator('.tab-section[aria-label="流量统计"]')
+  await analyticsTab.getByRole('heading', { name: /规则链路流转/ }).waitFor()
+  assert.equal(await analyticsTab.locator('.chain-node').count(), 6)
+  await analyticsTab.locator('.rule-filter-pill', { hasText: 'GEOSITE,youtube' }).click()
+  await analyticsTab.getByText('GEOSITE,youtube → 媒体分流 → 香港自动测速组 → 香港 IEPL 01').waitFor()
+  assert.equal(await analyticsTab.locator('.chain-node.highlighted').count(), 4)
+  assert.equal(await analyticsTab.locator('.chain-node.dimmed').count(), 2)
+  await analyticsTab.locator('.focus-chip').waitFor()
+  await analyticsTab.getByText('rr3.googlevideo.com', { exact: true }).waitFor()
+  await analyticsTab.getByRole('tab', { name: '目标地区', exact: true }).click()
+  await analyticsTab.getByText('香港', { exact: true }).first().waitFor()
+  await analyticsTab.getByLabel('显示未触发（0 流量）规则').check()
+  await analyticsTab.locator('.chain-node.type-zero').waitFor()
+  await analyticsTab.locator('.focus-chip').click()
+
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
     await page.waitForFunction(() => (document.querySelector('.mihomo-page')?.clientWidth || 0) >= 260)
@@ -2562,7 +2637,7 @@ try {
       })
       assert.ok(rulesetStacked, 'mobile ruleset-card must stack actions below full-width ruleset-info')
     }
-    for (const tabName of ['概览', '策略组与节点', '自定义分流', '连接', '订阅管理', '端口与核心', '配置文件', '运行日志']) {
+    for (const tabName of ['概览', '流量统计', '策略组与节点', '自定义分流', '连接', '订阅管理', '端口与核心', '配置文件', '运行日志']) {
       await mihomoPage.getByRole('tab', { name: tabName, exact: true }).click()
       const dims = await mihomoPage.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
       assert.ok(dims.scrollWidth <= dims.clientWidth, `mihomo overflow at width=${width} tab=${tabName}: scrollWidth=${dims.scrollWidth} clientWidth=${dims.clientWidth}`)
@@ -2585,8 +2660,9 @@ try {
       }
     }
   }
+  await page.unroute('**/api/mihomo/analytics?*')
   await page.setViewportSize({ width: 1440, height: 1000 })
-  console.log('PASS mihomo: 3 custom ports, custom group, custom rule, dual YAML view and responsive 320px/390px layout')
+  console.log('PASS mihomo: analytics chain flow, 3 custom ports, custom group, custom rule, dual YAML view and responsive 320px/390px layout')
 
   assert.deepEqual(errors, [], 'browser emitted errors during regression')
   console.log('PASS mobile layout and zero browser errors; disposable fixture cleaned')
