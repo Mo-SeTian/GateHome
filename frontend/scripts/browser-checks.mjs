@@ -2601,6 +2601,7 @@ try {
   await mihomoPage.getByRole('tab', { name: '流量统计', exact: true }).click()
   const analyticsTab = mihomoPage.locator('.tab-section[aria-label="流量统计"]')
   await analyticsTab.getByRole('heading', { name: /规则链路流转/ }).waitFor()
+  await analyticsTab.locator('.chain-node').first().waitFor()
   assert.equal(await analyticsTab.locator('.chain-node').count(), 6)
   await analyticsTab.locator('.rule-filter-pill', { hasText: 'GEOSITE,youtube' }).click()
   await analyticsTab.getByText('GEOSITE,youtube → 媒体分流 → 香港自动测速组 → 香港 IEPL 01').waitFor()
@@ -2613,6 +2614,9 @@ try {
   await analyticsTab.getByLabel('显示未触发（0 流量）规则').check()
   await analyticsTab.locator('.chain-node.type-zero').waitFor()
   await analyticsTab.locator('.focus-chip').click()
+  await analyticsTab.locator('.focus-chip').waitFor({ state: 'detached' })
+  await analyticsTab.getByRole('tab', { name: '域名排行', exact: true }).click()
+  await analyticsTab.getByText('upos-sz.bilivideo.com', { exact: true }).waitFor()
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
