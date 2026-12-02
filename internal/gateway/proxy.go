@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"crypto/tls"
 	"fmt"
 	"html"
 	"io"
@@ -147,6 +148,18 @@ func (p *Proxy) configurePrepared(c Config, hashes map[string]string, firewalls 
 		adminUpstream := isAdminUpstream(upstream, p.adminPort, adminAddresses)
 		homeAdminBlocked := isAdminAccessBlockedTarget(upstream, p.adminPort, adminAddresses)
 		trafficID := proxyTrafficID(r)
+		transport := &http.Transport{
+			Proxy:                 nil,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+		}
+		if upstream.Scheme == "https" && r.UpstreamInsecureSkipVerify {
+			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+		}
 		h := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(upstream)
@@ -184,8 +197,7 @@ func (p *Proxy) configurePrepared(c Config, hashes map[string]string, firewalls 
 					}
 				}
 			},
-			Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-				ForceAttemptHTTP2: true, MaxIdleConns: 100, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 60 * time.Second},
+			Transport: transport,
 			ModifyResponse: func(response *http.Response) error {
 				if !adminUpstream {
 					stripAdminResponseCookies(response)

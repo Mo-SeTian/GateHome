@@ -173,6 +173,10 @@ func isBlockedInternalTargetURL(target *url.URL, blockedPorts map[int]bool, loca
 }
 
 func probeServiceHealthWithOptions(ctx context.Context, raw, requestHost string, blockedPorts map[int]bool, localAddrs map[netip.Addr]bool) serviceHealthResult {
+	return probeServiceHealthWithTLS(ctx, raw, requestHost, false, blockedPorts, localAddrs)
+}
+
+func probeServiceHealthWithTLS(ctx context.Context, raw, requestHost string, insecureSkipVerify bool, blockedPorts map[int]bool, localAddrs map[netip.Addr]bool) serviceHealthResult {
 	started := time.Now()
 	result := serviceHealthResult{CheckedAt: started.UTC()}
 	finish := func() serviceHealthResult { result.DurationMS = time.Since(started).Milliseconds(); return result }
@@ -216,6 +220,9 @@ func probeServiceHealthWithOptions(ctx context.Context, raw, requestHost string,
 		}
 		return nil, last
 	}}
+	if target.Scheme == "https" && insecureSkipVerify {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	doProbe := func(method, hostHeader string) (*http.Response, error) {
@@ -351,24 +358,27 @@ func (a *Admin) browserProbeHealthWithPolicy(ctx context.Context, raw, cachePref
 }
 
 func (a *Admin) cachedServiceHealth(ctx context.Context, raw string, ttl time.Duration) serviceHealthResult {
-	return a.cachedServiceHealthWithOptions(ctx, raw, "", ttl, "", nil, nil)
+	return a.cachedServiceHealthWithOptions(ctx, raw, "", false, ttl, "", nil, nil)
 }
 
-func (a *Admin) cachedServiceHealthForRoute(ctx context.Context, raw, requestHost string, ttl time.Duration) serviceHealthResult {
-	return a.cachedServiceHealthWithOptions(ctx, raw, requestHost, ttl, "", nil, nil)
+func (a *Admin) cachedServiceHealthForRoute(ctx context.Context, raw, requestHost string, insecureSkipVerify bool, ttl time.Duration) serviceHealthResult {
+	return a.cachedServiceHealthWithOptions(ctx, raw, requestHost, insecureSkipVerify, ttl, "", nil, nil)
 }
 
 func (a *Admin) cachedServiceHealthWithPolicy(ctx context.Context, raw string, ttl time.Duration, cachePrefix string, blockedPorts map[int]bool, localAddrs map[netip.Addr]bool) serviceHealthResult {
-	return a.cachedServiceHealthWithOptions(ctx, raw, "", ttl, cachePrefix, blockedPorts, localAddrs)
+	return a.cachedServiceHealthWithOptions(ctx, raw, "", false, ttl, cachePrefix, blockedPorts, localAddrs)
 }
 
-func (a *Admin) cachedServiceHealthWithOptions(ctx context.Context, raw, requestHost string, ttl time.Duration, cachePrefix string, blockedPorts map[int]bool, localAddrs map[netip.Addr]bool) serviceHealthResult {
+func (a *Admin) cachedServiceHealthWithOptions(ctx context.Context, raw, requestHost string, insecureSkipVerify bool, ttl time.Duration, cachePrefix string, blockedPorts map[int]bool, localAddrs map[netip.Addr]bool) serviceHealthResult {
 	if target, err := url.Parse(raw); err == nil && isBlockedInternalTargetURL(target, blockedPorts, localAddrs) {
 		return serviceHealthResult{State: "invalid", Label: "地址受限", Message: "禁止探测 GateHome 管理或内部服务端口", CheckedAt: time.Now().UTC()}
 	}
 	cacheKey := cachePrefix + raw
 	if requestHost != "" {
 		cacheKey += "|host=" + strings.ToLower(requestHost)
+	}
+	if insecureSkipVerify {
+		cacheKey += "|insecure=1"
 	}
 	cache := &a.health
 	cache.mu.Lock()
@@ -400,7 +410,7 @@ func (a *Admin) cachedServiceHealthWithOptions(ctx context.Context, raw, request
 		var result serviceHealthResult
 		select {
 		case slots <- struct{}{}:
-			result = probeServiceHealthWithOptions(probeCtx, raw, requestHost, blockedPorts, localAddrs)
+			result = probeServiceHealthWithTLS(probeCtx, raw, requestHost, insecureSkipVerify, blockedPorts, localAddrs)
 			<-slots
 		case <-probeCtx.Done():
 			result = serviceHealthResult{State: "cancelled", Label: "已取消"}
@@ -552,7 +562,7 @@ func (a *Admin) routeServiceHealth(ctx context.Context) map[string]serviceHealth
 		work.Add(1)
 		go func(route Route) {
 			defer work.Done()
-			result := a.cachedServiceHealthForRoute(ctx, route.Upstream, route.Host, time.Duration(options.Interval)*time.Second)
+			result := a.cachedServiceHealthForRoute(ctx, route.Upstream, route.Host, route.UpstreamInsecureSkipVerify, time.Duration(options.Interval)*time.Second)
 			mu.Lock()
 			results[route.ID] = result
 			mu.Unlock()

@@ -331,8 +331,15 @@
             name="upstream"
             class="form-input mono-text"
             required
-            placeholder="http://192.168.1.10:8080"
+            placeholder="http://192.168.1.10:8080 或 https://192.168.1.10:8006"
         /></label>
+        <label v-if="routeDraftIsHTTPSUpstream" class="check-label">
+          <input
+            v-model="routeDraft.upstream_insecure_skip_verify"
+            name="upstream_insecure_skip_verify"
+            type="checkbox"
+          />忽略上游自签证书（适用于 PVE / NAS 等内网 HTTPS）
+        </label>
         <label class="form-group"
           >防火墙<select v-model="routeDraft.firewall_id" name="firewall_id" class="form-select">
             <option value="">不限制来源 IP</option>
@@ -764,6 +771,9 @@ const resolvedHost = computed(() =>
     fullHost.value
   )
 )
+const routeDraftIsHTTPSUpstream = computed(() =>
+  /^https:\/\//i.test((routeDraft.value?.upstream || '').trim())
+)
 const passwordRequired = computed(() => {
   const previous = originalRoute.value
   return (
@@ -871,6 +881,7 @@ function openRoute(route) {
           : proxyGroups.value[0].id,
         host: '',
         upstream: '',
+        upstream_insecure_skip_verify: false,
         tls: false,
         enabled: true,
         firewall_id: '',
@@ -879,6 +890,7 @@ function openRoute(route) {
         maintenance_message: '',
         auth: { enabled: false, username: '', failure_limit: 5, freeze_seconds: 3600 }
       }
+  routeDraft.value.upstream_insecure_skip_verify = Boolean(routeDraft.value.upstream_insecure_skip_verify)
   routeDraft.value.maintenance = Boolean(routeDraft.value.maintenance)
   routeDraft.value.maintenance_message = routeDraft.value.maintenance_message || ''
   routeDraft.value.auth = {
@@ -920,6 +932,9 @@ async function saveRoute() {
       host: resolvedHost.value,
       name: routeDraft.value.name.trim(),
       upstream: routeDraft.value.upstream.trim(),
+      upstream_insecure_skip_verify:
+        /^https:\/\//i.test(routeDraft.value.upstream.trim()) &&
+        Boolean(routeDraft.value.upstream_insecure_skip_verify),
       maintenance: Boolean(routeDraft.value.maintenance),
       maintenance_message: (routeDraft.value.maintenance_message || '').trim(),
       auth: { ...routeDraft.value.auth, freeze_seconds: Number(freezeMinutes.value) * 60 }

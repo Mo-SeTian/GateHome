@@ -516,3 +516,40 @@ func TestForwardTCPHealthProbeAndAlertDelay(t *testing.T) {
 		t.Fatalf("expected resolved alert after forward recovery, got pending=%+v", a.store.Snapshot().Alerts.Pending)
 	}
 }
+
+func TestProxyAndHealthHTTPSUpstreamInsecureSkipVerify(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("pve-ok"))
+	}))
+	defer upstream.Close()
+
+	// 1. Default strict TLS rejects self-signed HTTPS upstream in both proxy and health probe.
+	cfg := DefaultConfig()
+	route := testRoute("pve.example.com", upstream.URL)
+	cfg.Routes = []Route{route}
+	p := NewProxy(cfg, nil)
+
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest("GET", "http://pve.example.com/api2/json", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 with strict TLS on self-signed upstream, got HTTP %d", rec.Code)
+	}
+	if res := probeServiceHealthWithTLS(context.Background(), upstream.URL, route.Host, false, nil, nil); res.Healthy {
+		t.Fatalf("expected health probe to fail without insecure_skip_verify, got %+v", res)
+	}
+
+	// 2. Enabling UpstreamInsecureSkipVerify allows proxying and health checks for self-signed HTTPS upstreams.
+	route.UpstreamInsecureSkipVerify = true
+	cfg.Routes = []Route{route}
+	if err := p.Configure(cfg); err != nil {
+		t.Fatalf("reconfigure failed: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest("GET", "http://pve.example.com/api2/json", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "pve-ok" {
+		t.Fatalf("expected 200 pve-ok with insecure_skip_verify, got HTTP %d %q", rec.Code, rec.Body.String())
+	}
+	if res := probeServiceHealthWithTLS(context.Background(), upstream.URL, route.Host, true, nil, nil); !res.Healthy || res.State != "healthy" {
+		t.Fatalf("expected healthy probe with insecure_skip_verify, got %+v", res)
+	}
+}

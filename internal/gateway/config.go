@@ -36,8 +36,9 @@ type Route struct {
 	GroupID    string          `json:"group_id"`
 	Name       string          `json:"name"`
 	Host       string          `json:"host"`
-	Upstream   string          `json:"upstream"`
-	Image      string          `json:"image,omitempty"`
+	Upstream                   string          `json:"upstream"`
+	UpstreamInsecureSkipVerify bool            `json:"upstream_insecure_skip_verify,omitempty"`
+	Image                      string          `json:"image,omitempty"`
 	Enabled    bool            `json:"enabled"`
 	TLS        bool            `json:"tls"`
 	FirewallID string          `json:"firewall_id"`
