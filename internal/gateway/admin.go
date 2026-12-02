@@ -53,7 +53,10 @@ type Admin struct {
 	health                serviceHealthCache
 	icons                 iconLibrary
 	incidentCooldown      map[string]time.Time
+	ddnsFailCounts        map[string]int
 }
+
+const ddnsAlertFailureThreshold = 3
 
 func NewAdmin(store *Store, proxy *Proxy, certs *Certificates, jobs *Jobs, adminPort int) *Admin {
 	proxy.adminPort = adminPort
@@ -73,14 +76,13 @@ func NewAdmin(store *Store, proxy *Proxy, certs *Certificates, jobs *Jobs, admin
 		attempts:         map[string]routeAttempts{},
 		domainDNS:        newDomainDNS(store),
 		incidentCooldown: map[string]time.Time{},
+		ddnsFailCounts:   map[string]int{},
 	}
 	proxy.defense.onFreeze = func(b IPBlock) {
 		a.emitIncidentAlert("ip-freeze:"+b.Rule+"|"+b.IP, "security", b.IP, "反代「"+b.RuleName+"」触发自动冻结："+b.Reason, b.StartedAt)
 	}
 	if jobs != nil {
-		jobs.onDDNSResult = func(g DDNSGroup, ok bool, message string, now time.Time) {
-			a.observeAlert("ddns/"+g.ID, "ddns", g.Name, !ok, "DDNS 同步失败 · "+message, "DDNS 同步已恢复", now)
-		}
+		jobs.onDDNSResult = a.observeDDNSResult
 	}
 	if a.mihomo != nil {
 		a.mihomo.mu.Lock()
@@ -107,6 +109,30 @@ func (a *Admin) CloseMihomo() {
 		a.mihomoRestoreOutbound()
 		a.mihomoRestoreOutbound = nil
 	}
+}
+
+func (a *Admin) observeDDNSResult(g DDNSGroup, ok bool, message string, now time.Time) {
+	if a == nil {
+		return
+	}
+	key := "ddns/" + g.ID
+	a.mu.Lock()
+	if ok {
+		delete(a.ddnsFailCounts, key)
+		a.mu.Unlock()
+		a.observeAlert(key, "ddns", g.Name, false, "", "DDNS 同步已恢复", now)
+		return
+	}
+	if a.ddnsFailCounts == nil {
+		a.ddnsFailCounts = map[string]int{}
+	}
+	a.ddnsFailCounts[key]++
+	count := a.ddnsFailCounts[key]
+	a.mu.Unlock()
+	if count < ddnsAlertFailureThreshold {
+		return
+	}
+	a.observeAlert(key, "ddns", g.Name, true, "DDNS 连续 "+strconv.Itoa(count)+" 次同步失败 · "+message, "DDNS 同步已恢复", now)
 }
 
 // SetPortForwarder connects the running listeners before the admin server starts.

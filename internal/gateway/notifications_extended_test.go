@@ -265,14 +265,37 @@ func TestExtendedWebhookConfigRevealRedactionAndNewEvents(t *testing.T) {
 		t.Fatalf("logs did not redact webhook secret: %+v", logRows)
 	}
 
-	// 3. DDNS result hook fires & resolves alerts
+	// 3. DDNS result hook waits for 3 consecutive failures before firing & resolves on recovery
 	g := testDDNSGroup()
-	a.jobs.onDDNSResult(g, false, "连接超时", time.Now())
-	a.jobs.onDDNSResult(g, true, "完成", time.Now().Add(time.Minute))
-
+	base := time.Now()
+	a.jobs.onDDNSResult(g, false, "连接超时", base)
+	a.jobs.onDDNSResult(g, false, "连接超时", base.Add(time.Minute))
+	if pending := a.store.Snapshot().Alerts.Pending; len(pending) != 0 {
+		t.Fatalf("expected 0 alerts before 3 consecutive DDNS failures, got %+v", pending)
+	}
+	// Success before threshold resets failure streak without false recovery alert
+	a.jobs.onDDNSResult(g, true, "完成", base.Add(2*time.Minute))
+	if pending := a.store.Snapshot().Alerts.Pending; len(pending) != 0 {
+		t.Fatalf("expected 0 alerts after recovery from transient DDNS failures, got %+v", pending)
+	}
+	// 3 consecutive failures trigger firing alert; 4th does not duplicate
+	a.jobs.onDDNSResult(g, false, "连接超时", base.Add(3*time.Minute))
+	a.jobs.onDDNSResult(g, false, "连接超时", base.Add(4*time.Minute))
+	a.jobs.onDDNSResult(g, false, "连接超时", base.Add(5*time.Minute))
+	a.jobs.onDDNSResult(g, false, "连接超时", base.Add(6*time.Minute))
 	pending := a.store.Snapshot().Alerts.Pending
+	if len(pending) != 1 || pending[0].Type != "ddns" || pending[0].Status != "firing" || !strings.Contains(pending[0].Message, "连续 3 次") {
+		t.Fatalf("expected 1 DDNS firing alert after 3 consecutive failures, got %+v", pending)
+	}
+	a.jobs.onDDNSResult(g, true, "完成", base.Add(7*time.Minute))
+	pending = a.store.Snapshot().Alerts.Pending
 	if len(pending) != 2 || pending[0].Type != "ddns" || pending[0].Status != "firing" || pending[1].Status != "resolved" {
 		t.Fatalf("expected DDNS firing+resolved alerts, got %+v", pending)
+	}
+	// Failure count resets after recovery so a single subsequent failure does not re-fire
+	a.jobs.onDDNSResult(g, false, "连接超时", base.Add(8*time.Minute))
+	if got := a.store.Snapshot().Alerts.Pending; len(got) != 2 {
+		t.Fatalf("expected failure counter reset after recovery, got %+v", got)
 	}
 
 	// 4. Security IP freeze hook fires with 5m cooldown dedupe
