@@ -53,7 +53,7 @@ import { useToast } from '@/composables/useToast'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  House, GitFork, X, LayoutDashboard, Network, Compass,
+  House, GitFork, Power, X, LayoutDashboard, Network, Compass,
   ShieldAlert, ScrollText, Activity, Settings
 } from 'lucide-vue-next'
 import { useAppStore } from '@/composables/useAppStore'
@@ -69,6 +69,7 @@ const sections = [
     ['/routes', '网关接入', Network],
     ['/access', '访问安全', ShieldAlert],
     ['/remote-home', '远程回家', House],
+    ['/wol', '局域网唤醒', Power],
     ['/mihomo', '代理分流', GitFork]
   ],
   [

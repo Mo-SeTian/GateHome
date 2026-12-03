@@ -192,6 +192,20 @@ type Config struct {
 	AdminAccess   AdminAccessConfig   `json:"admin_access"`
 	LogRetention  LogRetentionConfig  `json:"log_retention"`
 	Dashboard     DashboardConfig     `json:"dashboard"`
+	WOLDevices    []WOLDevice         `json:"wol_devices,omitempty"`
+}
+
+type WOLDevice struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Icon        string `json:"icon,omitempty"` // server | desktop | nas | vm
+	MAC         string `json:"mac"`
+	Broadcast   string `json:"broadcast,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	ProbePort   int    `json:"probe_port,omitempty"`
+	RouteID     string `json:"route_id,omitempty"`
+	Notes       string `json:"notes,omitempty"`
+	LastWokenAt string `json:"last_woken_at,omitempty"`
 }
 
 type State struct {
@@ -1096,6 +1110,38 @@ func Validate(c Config) error {
 		}
 		if !c.ACME.AcceptTerms {
 			return errors.New("启用证书前需同意 Let's Encrypt 服务条款")
+		}
+	}
+	if len(c.WOLDevices) > 100 {
+		return errors.New("最多支持 100 台局域网唤醒设备")
+	}
+	wolIDs := map[string]bool{}
+	for _, d := range c.WOLDevices {
+		if !idPattern.MatchString(d.ID) || wolIDs[d.ID] {
+			return errors.New("WOL 设备标识无效或重复")
+		}
+		wolIDs[d.ID] = true
+		if strings.TrimSpace(d.Name) == "" || len([]rune(d.Name)) > 100 {
+			return errors.New("WOL 设备名称须为 1–100 个字符")
+		}
+		if _, err := buildWOLMagicPacket(d.MAC); err != nil {
+			return err
+		}
+		if strings.TrimSpace(d.Broadcast) != "" {
+			if _, err := normalizeWOLBroadcast(d.Broadcast); err != nil {
+				return err
+			}
+		}
+		if strings.TrimSpace(d.IP) != "" {
+			if _, err := netip.ParseAddr(strings.TrimSpace(d.IP)); err != nil {
+				return errors.New("WOL 设备探测 IP 格式无效")
+			}
+		}
+		if d.ProbePort < 0 || d.ProbePort > 65535 {
+			return errors.New("WOL 设备探测端口须在 0–65535 之间")
+		}
+		if len([]rune(d.Notes)) > 300 {
+			return errors.New("WOL 设备备注长度不能超过 300 字")
 		}
 	}
 	return nil

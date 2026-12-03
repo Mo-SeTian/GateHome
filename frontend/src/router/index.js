@@ -61,6 +61,10 @@ const routes = [
     meta: { title: '远程回家', icon: 'House' }
   },
   {
+    path: '/wol', name: 'Wol', component: () => import('@/views/WolView.vue'),
+    meta: { title: '局域网唤醒', icon: 'Power' }
+  },
+  {
     path: '/mihomo',
     name: 'Mihomo',
     component: () => import('@/views/MihomoView.vue'),

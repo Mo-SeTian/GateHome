@@ -312,6 +312,7 @@ try {
     forwards: ['端口转发 · GateHome', ['网关接入']],
     'routes/forwards': ['端口转发 · GateHome', ['网关接入']],
     'remote-home': ['远程回家 · GateHome', ['远程回家', 'WireGuard']],
+    wol: ['局域网唤醒 · GateHome', ['局域网唤醒']],
     mihomo: ['代理分流 · GateHome', ['代理分流']],
     ddns: ['动态域名 · GateHome', ['网关接入']],
     'routes/ddns': ['动态域名 · GateHome', ['网关接入']],
@@ -1894,7 +1895,7 @@ try {
   const sidebarNav = page.getByRole('navigation', { name: '主导航' })
   assert.equal(await sidebarNav.locator('.nav-section-title').count(), 0, 'collapsible group titles must be removed')
   assert.equal(await sidebarNav.locator('.nav-divider').count(), 3, 'flat sidebar must render 3 lightweight dividers')
-  assert.equal(await sidebarNav.getByRole('link').count(), 9, 'flat sidebar must contain 9 links')
+  assert.equal(await sidebarNav.getByRole('link').count(), 10, 'flat sidebar must contain 10 links')
   await route('settings/security')
   assert.equal(await sidebarNav.getByRole('link', { name: '系统设置', exact: true }).getAttribute('aria-current'), 'location')
   await page.reload()
@@ -1918,7 +1919,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('.app-sidebar').classList.contains('mobile-open'))
   await page.setViewportSize({ width: 390, height: 900 })
   assert.equal(await sidebarTrigger.getAttribute('aria-expanded'), 'false')
-  console.log('PASS flat sidebar navigation: 9 links, 3 dividers, aria-current page/location, aliases, Escape and resize')
+  console.log('PASS flat sidebar navigation: 10 links, 3 dividers, aria-current page/location, aliases, Escape and resize')
 
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
@@ -1935,7 +1936,7 @@ try {
       }
       assert.equal(await navigation.locator('.nav-section-title').count(), 0)
       assert.equal(await navigation.locator('.nav-divider').count(), 3)
-      assert.equal(await navigation.getByRole('link').count(), 9)
+      assert.equal(await navigation.getByRole('link').count(), 10)
       if (width < 1024)
         assert.ok(await navigation.locator('.nav-link').evaluateAll(controls => controls.every(control => control.getBoundingClientRect().height >= 44)))
       if (theme === 'light') await page.waitForFunction(() => {
@@ -1962,7 +1963,7 @@ try {
       }
     }
   }
-  console.log('PASS sidebar: both themes, flat 9 links with 3 dividers and 44px mobile targets from 320px to 1440px')
+  console.log('PASS sidebar: both themes, flat 10 links with 3 dividers and 44px mobile targets from 320px to 1440px')
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const wireGuardSocket = createSocket('udp4')
@@ -2667,6 +2668,41 @@ try {
   await page.unroute('**/api/mihomo/analytics?*')
   await page.setViewportSize({ width: 1440, height: 1000 })
   console.log('PASS mihomo: analytics chain flow, 3 custom ports, custom group, custom rule, dual YAML view and responsive 320px/390px layout')
+
+  // Standalone Wake-on-LAN page (/wol): ARP import + CRUD + wake + responsive 320px/390px
+  await page.route('**/api/wol/arp', routeHandler => routeHandler.fulfill({
+    json: { neighbors: [{ ip: '192.168.2.88', mac: 'AA:BB:CC:DD:EE:88', interface: 'eth0' }] }
+  }))
+  await route('wol')
+  const wolPage = page.locator('.wol-page')
+  await wolPage.getByRole('button', { name: '从局域网 ARP 导入' }).click()
+  const arpModal = page.locator('.arp-dialog')
+  await arpModal.getByText('AA:BB:CC:DD:EE:88').waitFor()
+  await arpModal.getByRole('button', { name: '导入配置' }).click()
+  const wolModal = page.locator('.wol-dialog')
+  await wolModal.locator('input[name="name"]').fill('测试工作站')
+  await wolModal.locator('input[name="broadcast"]').fill('127.0.0.1:9')
+  await wolModal.getByRole('button', { name: '保存设备' }).click()
+  const wolCard = wolPage.locator('.wol-card', { hasText: '测试工作站' })
+  await wolCard.waitFor()
+  await wolCard.getByRole('button', { name: '编辑 测试工作站' }).click()
+  await wolModal.locator('input[name="name"]').fill('测试工作站 Pro')
+  await wolModal.getByRole('button', { name: '保存设备' }).click()
+  const editedWolCard = wolPage.locator('.wol-card', { hasText: '测试工作站 Pro' })
+  await editedWolCard.waitFor()
+  await editedWolCard.getByRole('button', { name: '一键唤醒' }).click()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.waitForFunction(() => (document.querySelector('.wol-page')?.clientWidth || 0) >= 260)
+    const dims = await wolPage.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+    assert.ok(dims.scrollWidth <= dims.clientWidth, `wol overflow at width=${width}: ${dims.scrollWidth} > ${dims.clientWidth}`)
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  page.once('dialog', d => d.accept())
+  await editedWolCard.getByRole('button', { name: '删除 测试工作站 Pro' }).click()
+  await editedWolCard.waitFor({ state: 'detached' })
+  await page.unroute('**/api/wol/arp')
+  console.log('PASS standalone WOL: ARP import, CRUD, wake trigger and 320px/390px layout')
 
   assert.deepEqual(errors, [], 'browser emitted errors during regression')
   console.log('PASS mobile layout and zero browser errors; disposable fixture cleaned')

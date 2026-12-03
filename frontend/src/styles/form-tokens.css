@@ -670,6 +670,7 @@ input[type="file"]::file-selector-button:hover {
 
 /* ================= 8. 全局现代折叠小组规范 (<details> & <summary>) ================= */
 details {
+  flex-shrink: 0 !important;
   border: 1px solid var(--line) !important;
   border-radius: var(--radius-sm) !important;
   background: rgba(255, 255, 255, 0.02) !important;

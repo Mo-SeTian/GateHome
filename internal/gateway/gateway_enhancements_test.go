@@ -342,4 +342,120 @@ func TestGatewayEnhancementsQuietHoursDigestAndSnapshots(t *testing.T) {
 	}
 }
 
+func TestWOLDevicesCRUDWakeStatusAndARPParser(t *testing.T) {
+	// 1. Parse Linux /proc/net/arp and macOS arp -an output
+	procARP := `IP address       HW type     Flags       HW address            Mask     Device
+192.168.2.60     0x1         0x2         aa:bb:cc:dd:ee:01     *        eth0
+192.168.2.99     0x1         0x0         00:00:00:00:00:00     *        eth0
+8.8.8.8          0x1         0x2         11:22:33:44:55:66     *        eth0
+`
+	linuxRows := parseProcNetARP(procARP)
+	if len(linuxRows) != 1 || linuxRows[0].IP != "192.168.2.60" || linuxRows[0].MAC != "AA:BB:CC:DD:EE:01" || linuxRows[0].Interface != "eth0" {
+		t.Fatalf("unexpected Linux ARP parse result: %+v", linuxRows)
+	}
+	darwinARP := `? (192.168.2.61) at 0:11:22:33:44:5 on en0 ifscope [ethernet]
+? (224.0.0.251) at 1:0:5e:0:0:fb on en0 ifscope permanent [ethernet]
+`
+	macRows := parseARPCommandOutput(darwinARP)
+	if len(macRows) != 1 || macRows[0].IP != "192.168.2.61" || macRows[0].MAC != "00:11:22:33:44:05" {
+		t.Fatalf("unexpected macOS ARP parse result: %+v", macRows)
+	}
+
+	// 2. TCP probe target & UDP receiver for standalone WOL CRUD + Wake + Status
+	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("tcp listen failed: %v", err)
+	}
+	defer tcpLn.Close()
+	go func() {
+		for {
+			c, err := tcpLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	tcpPort := tcpLn.Addr().(*net.TCPAddr).Port
+
+	udpPC, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("udp listen failed: %v", err)
+	}
+	defer udpPC.Close()
+
+	a, h := testAdmin(t)
+	cookie := loginForTest(t, h)
+
+	// Create
+	createResp := adminRequest(h, "POST", "/api/wol/devices", map[string]any{
+		"name":       "主力 PVE",
+		"icon":       "server",
+		"mac":        "aa:bb:cc:dd:ee:10",
+		"broadcast":  udpPC.LocalAddr().String(),
+		"ip":         "127.0.0.1",
+		"probe_port": tcpPort,
+		"notes":      "测试设备",
+	}, cookie, "")
+	if createResp.Code != 200 {
+		t.Fatalf("create WOL device failed: %d %s", createResp.Code, createResp.Body.String())
+	}
+	var created struct {
+		Device  WOLDevice   `json:"device"`
+		Devices []WOLDevice `json:"devices"`
+	}
+	if err := json.Unmarshal(createResp.Body.Bytes(), &created); err != nil || created.Device.ID == "" || len(created.Devices) != 1 || created.Device.MAC != "AA:BB:CC:DD:EE:10" {
+		t.Fatalf("unexpected create WOL response: %s", createResp.Body.String())
+	}
+	devID := created.Device.ID
+
+	// Status should report online
+	statusResp := adminRequest(h, "GET", "/api/wol/status", nil, cookie, "")
+	if statusResp.Code != 200 || !strings.Contains(statusResp.Body.String(), `"state":"online"`) {
+		t.Fatalf("expected online status, got %d %s", statusResp.Code, statusResp.Body.String())
+	}
+
+	// Update
+	updResp := adminRequest(h, "PUT", "/api/wol/devices/"+devID, map[string]any{
+		"name":       "主力 PVE 已改名",
+		"icon":       "nas",
+		"mac":        "AA-BB-CC-DD-EE-20",
+		"broadcast":  udpPC.LocalAddr().String(),
+		"ip":         "127.0.0.1",
+		"probe_port": tcpPort,
+	}, cookie, "")
+	if updResp.Code != 200 || !strings.Contains(updResp.Body.String(), "AA:BB:CC:DD:EE:20") {
+		t.Fatalf("update WOL device failed: %d %s", updResp.Code, updResp.Body.String())
+	}
+
+	// Wake
+	received := make(chan []byte, 1)
+	go func() {
+		buf := make([]byte, 256)
+		_ = udpPC.SetReadDeadline(time.Now().Add(2 * time.Second))
+		n, _, err := udpPC.ReadFrom(buf)
+		if err == nil {
+			received <- append([]byte{}, buf[:n]...)
+		}
+	}()
+	wakeResp := adminRequest(h, "POST", "/api/wol/devices/"+devID+"/wake", nil, cookie, "")
+	if wakeResp.Code != 200 || !strings.Contains(wakeResp.Body.String(), "last_woken_at") {
+		t.Fatalf("wake WOL device failed: %d %s", wakeResp.Code, wakeResp.Body.String())
+	}
+	select {
+	case pkt := <-received:
+		if len(pkt) != 102 {
+			t.Fatalf("expected 102 bytes WOL packet, got %d", len(pkt))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for standalone WOL packet")
+	}
+
+	// Delete
+	delResp := adminRequest(h, "DELETE", "/api/wol/devices/"+devID, nil, cookie, "")
+	if delResp.Code != 200 || len(a.store.Snapshot().Config.WOLDevices) != 0 {
+		t.Fatalf("delete WOL device failed: %d %s", delResp.Code, delResp.Body.String())
+	}
+}
+
 func newPtr(s string) *string { return &s }

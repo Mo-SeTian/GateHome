@@ -157,6 +157,7 @@ import {
   Settings,
   Moon,
   PlusCircle,
+  Power,
   KeyRound,
   LogOut
 } from 'lucide-vue-next'
@@ -222,6 +223,10 @@ const pages = [
   {
     title: '远程回家 (WireGuard)', subtitle: '管理家庭网段、隧道与授权设备',
     path: '/remote-home', icon: Network, keywords: ['VPN', 'WireGuard', '家庭局域网', '握手']
+  },
+  {
+    title: '局域网唤醒 (Wake-on-LAN)', subtitle: '唤醒局域网主机、ARP 导入 MAC 与在线状态探测',
+    path: '/wol', icon: Power, keywords: ['wol', 'wake', '局域网唤醒', '开机', 'mac', 'pve', 'nas', 'arp']
   },
   {
     title: '代理分流 (Mihomo)', subtitle: '局域网代理端口、策略组节点与自定义分流',

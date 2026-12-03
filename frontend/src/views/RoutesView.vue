@@ -247,16 +247,6 @@
               <span class="service-protocol">{{ route.tls ? 'HTTPS' : 'HTTP' }}</span>
               <div class="action-btn-group">
                 <button
-                  v-if="route.wol_mac"
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  :disabled="isSavingConfig || wakingRouteId === route.id"
-                  :title="`向 ${route.wol_mac} 发送局域网唤醒魔术包`"
-                  @click="wakeRoute(route)"
-                >
-                  <Power :size="13" /> {{ wakingRouteId === route.id ? '唤醒中…' : '唤醒' }}
-                </button>
-                <button
                   type="button"
                   class="btn btn-ghost btn-sm"
                   @click="openDiagnose(route)"
@@ -429,7 +419,7 @@
           /></label>
         </fieldset>
         <details class="advanced-section">
-          <summary>高级转发与网络唤醒 (WOL)</summary>
+          <summary>高级转发选项</summary>
           <div class="advanced-body">
             <div class="toggles-group">
               <label v-if="routeDraft.tls" class="toggle-row">
@@ -466,28 +456,6 @@
                   class="form-input mono-text"
                   maxlength="253"
                   placeholder="例如：internal.service.local"
-                />
-              </label>
-            </div>
-            <div class="form-row-2">
-              <label class="form-group">
-                Wake-on-LAN MAC 地址（可选）
-                <input
-                  v-model="routeDraft.wol_mac"
-                  name="wol_mac"
-                  class="form-input mono-text"
-                  maxlength="32"
-                  placeholder="AA:BB:CC:DD:EE:FF"
-                />
-              </label>
-              <label class="form-group">
-                WOL 广播地址（可选）
-                <input
-                  v-model="routeDraft.wol_broadcast"
-                  name="wol_broadcast"
-                  class="form-input mono-text"
-                  maxlength="64"
-                  placeholder="默认 255.255.255.255:9，如 192.168.1.255:9"
                 />
               </label>
             </div>
@@ -774,7 +742,6 @@ import {
   Code2,
   Download,
   Images,
-  Power,
   Server,
   Shield,
   Tv,
@@ -845,8 +812,6 @@ const diagnosingRoute = ref(null)
 const diagnoseResult = ref(null)
 const diagnoseLoading = ref(false)
 const diagnoseError = ref('')
-const wakingRouteId = ref('')
-let wolPollTimer = null
 const routeOpen = ref(false)
 const discoveryOpen = ref(false)
 const originalRouteId = ref(null)
@@ -1226,36 +1191,6 @@ async function runDiagnose(route) {
     diagnoseLoading.value = false
   }
 }
-async function wakeRoute(route) {
-  if (!route?.id || wakingRouteId.value === route.id) return
-  wakingRouteId.value = route.id
-  clearInterval(wolPollTimer)
-  try {
-    const res = await adminApi.wakeRoute(route.id)
-    toast.success(res.message || `已向 ${route.wol_mac} 发送唤醒魔术包`)
-    let attempts = 0
-    wolPollTimer = setInterval(async () => {
-      attempts += 1
-      await refreshHealth()
-      const currentHealth = health.value?.routes?.[route.id]
-      if (currentHealth?.healthy) {
-        clearInterval(wolPollTimer)
-        wolPollTimer = null
-        wakingRouteId.value = ''
-        toast.success(`「${route.name || route.host}」已唤醒并上线`)
-        return
-      }
-      if (attempts >= 10) {
-        clearInterval(wolPollTimer)
-        wolPollTimer = null
-        wakingRouteId.value = ''
-      }
-    }, 3000)
-  } catch (err) {
-    wakingRouteId.value = ''
-    toast.error(err.message || '发送唤醒包失败')
-  }
-}
 const alertDelayPresets = [
   { label: '默认 (连续 2 次)', value: 0 },
   { label: '2 分钟', value: 120 },
@@ -1410,7 +1345,6 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onRoutesVisibility)
   clearInterval(healthTimer)
-  clearInterval(wolPollTimer)
   controller.abort()
   routePassword.value = ''
 })
