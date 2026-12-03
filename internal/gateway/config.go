@@ -32,20 +32,27 @@ type RouteAuthConfig struct {
 }
 
 type Route struct {
-	ID         string          `json:"id,omitempty"`
-	GroupID    string          `json:"group_id"`
-	Name       string          `json:"name"`
-	Host       string          `json:"host"`
-	Upstream                   string          `json:"upstream"`
-	UpstreamInsecureSkipVerify bool            `json:"upstream_insecure_skip_verify,omitempty"`
-	Image                      string          `json:"image,omitempty"`
-	Enabled    bool            `json:"enabled"`
-	TLS        bool            `json:"tls"`
-	FirewallID string          `json:"firewall_id"`
-	Auth       RouteAuthConfig `json:"auth"`
-	Maintenance        bool            `json:"maintenance,omitempty"`
-	MaintenanceMessage string          `json:"maintenance_message,omitempty"`
-	Access             *Access         `json:"access,omitempty"` // Original on-disk access policy, migrated on load.
+	ID                           string          `json:"id,omitempty"`
+	GroupID                      string          `json:"group_id"`
+	Name                         string          `json:"name"`
+	Host                         string          `json:"host"`
+	Upstream                     string          `json:"upstream"`
+	UpstreamInsecureSkipVerify   bool            `json:"upstream_insecure_skip_verify,omitempty"`
+	UpstreamHost                 string          `json:"upstream_host,omitempty"`
+	RedirectHTTPS                bool            `json:"redirect_https,omitempty"`
+	StreamingMode                bool            `json:"streaming_mode,omitempty"`
+	ResponseHeaderTimeoutSeconds int             `json:"response_header_timeout_seconds,omitempty"`
+	AllowIframe                  bool            `json:"allow_iframe,omitempty"`
+	WOLMAC                       string          `json:"wol_mac,omitempty"`
+	WOLBroadcast                 string          `json:"wol_broadcast,omitempty"`
+	Image                        string          `json:"image,omitempty"`
+	Enabled                      bool            `json:"enabled"`
+	TLS                          bool            `json:"tls"`
+	FirewallID                   string          `json:"firewall_id"`
+	Auth                         RouteAuthConfig `json:"auth"`
+	Maintenance                  bool            `json:"maintenance,omitempty"`
+	MaintenanceMessage           string          `json:"maintenance_message,omitempty"`
+	Access                       *Access         `json:"access,omitempty"` // Original on-disk access policy, migrated on load.
 }
 
 type FirewallGroup struct {
@@ -191,6 +198,7 @@ type State struct {
 	AssistantProviders     []assistantEndpoint      `json:"assistant_providers,omitempty"`
 	Assistant              assistantEndpoint        `json:"assistant,omitzero"`
 	NoticeHistory          alertHistory             `json:"notification_history,omitzero"`
+	NoticePolicy           NotificationPolicy       `json:"notice_policy,omitzero"`
 	WxPusher               wxPusherState            `json:"alert_wxpusher,omitzero"`
 	Alerts                 webhookState             `json:"alert_webhook,omitzero"`
 	Passkeys               []adminPasskey           `json:"admin_passkeys,omitempty"`
@@ -965,6 +973,25 @@ func Validate(c Config) error {
 			n, err := strconv.Atoi(port)
 			if err != nil || n < 1 || n > 65535 {
 				return errors.New("后端端口必须是 1–65535")
+			}
+		}
+		if r.ResponseHeaderTimeoutSeconds != 0 && (r.ResponseHeaderTimeoutSeconds < 5 || r.ResponseHeaderTimeoutSeconds > 3600) {
+			return errors.New("响应超时须为 5–3600 秒（或留空使用默认值）")
+		}
+		if customHost := strings.TrimSpace(r.UpstreamHost); customHost != "" {
+			if len(customHost) > 253 || strings.ContainsAny(customHost, "\r\n\t /") {
+				return errors.New("自定义上游 Host 请求头格式无效")
+			}
+		}
+		if strings.TrimSpace(r.WOLMAC) != "" {
+			hw, err := net.ParseMAC(strings.TrimSpace(r.WOLMAC))
+			if err != nil || len(hw) != 6 {
+				return errors.New("WOL 网卡 MAC 地址格式无效，示例：AA:BB:CC:DD:EE:FF")
+			}
+		}
+		if strings.TrimSpace(r.WOLBroadcast) != "" {
+			if _, err := normalizeWOLBroadcast(r.WOLBroadcast); err != nil {
+				return err
 			}
 		}
 		if err := validateRouteAuth(r.Auth); err != nil {

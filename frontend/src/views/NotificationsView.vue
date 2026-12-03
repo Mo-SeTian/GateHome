@@ -26,45 +26,48 @@
       </router-link>
     </nav>
 
-    <div v-if="push" class="push-layout">
-      <div class="push-channel-list" role="group" aria-label="推送渠道">
-        <button
-          v-for="channel in channels"
-          :key="channel.id"
-          type="button"
-          class="channel-card"
-          :class="{ selected: selected === channel.id }"
-          :aria-pressed="selected === channel.id"
-          @click="selected = channel.id"
-        >
-          <div class="channel-head">
-            <strong>{{ channel.name }}</strong>
-            <span
-              class="badge"
-              :class="channelMeta[channel.id]?.enabled == null ? 'badge-neutral' : channelMeta[channel.id].enabled ? 'badge-ok' : 'badge-neutral'"
-            >
-              {{ channelMeta[channel.id]?.enabled == null ? '—' : channelMeta[channel.id].enabled ? '已启用' : '已停用' }}
-            </span>
-          </div>
-          <p class="channel-desc">{{ channel.desc }}</p>
-          <div v-if="channelMeta[channel.id]" class="channel-stats">
-            <span class="badge badge-neutral mono">事件 {{ channelMeta[channel.id].events?.length ?? 0 }} 项</span>
-            <span
-              v-if="channelMeta[channel.id].last_error"
-              class="badge badge-bad"
-            >待重试 {{ channelMeta[channel.id].pending || 0 }}</span>
-            <span
-              v-else-if="channelMeta[channel.id].pending"
-              class="badge badge-warn mono"
-            >待发 {{ channelMeta[channel.id].pending }}</span>
-            <span v-else-if="channelMeta[channel.id].enabled" class="badge badge-ok">队列正常</span>
-          </div>
-        </button>
+    <template v-if="push">
+      <div class="push-layout">
+        <div class="push-channel-list" role="group" aria-label="推送渠道">
+          <button
+            v-for="channel in channels"
+            :key="channel.id"
+            type="button"
+            class="channel-card"
+            :class="{ selected: selected === channel.id }"
+            :aria-pressed="selected === channel.id"
+            @click="selected = channel.id"
+          >
+            <div class="channel-head">
+              <strong>{{ channel.name }}</strong>
+              <span
+                class="badge"
+                :class="channelMeta[channel.id]?.enabled == null ? 'badge-neutral' : channelMeta[channel.id].enabled ? 'badge-ok' : 'badge-neutral'"
+              >
+                {{ channelMeta[channel.id]?.enabled == null ? '—' : channelMeta[channel.id].enabled ? '已启用' : '已停用' }}
+              </span>
+            </div>
+            <p class="channel-desc">{{ channel.desc }}</p>
+            <div v-if="channelMeta[channel.id]" class="channel-stats">
+              <span class="badge badge-neutral mono">事件 {{ channelMeta[channel.id].events?.length ?? 0 }} 项</span>
+              <span
+                v-if="channelMeta[channel.id].last_error"
+                class="badge badge-bad"
+              >待重试 {{ channelMeta[channel.id].pending || 0 }}</span>
+              <span
+                v-else-if="channelMeta[channel.id].pending"
+                class="badge badge-warn mono"
+              >待发 {{ channelMeta[channel.id].pending }}</span>
+              <span v-else-if="channelMeta[channel.id].enabled" class="badge badge-ok">队列正常</span>
+            </div>
+          </button>
+        </div>
+        <SpotlightCard class="report-panel push-editor-panel">
+          <WebhookSettings :key="selected" :channel="selected" @loaded="onChannelLoaded(selected, $event)" />
+        </SpotlightCard>
       </div>
-      <SpotlightCard class="report-panel push-editor-panel">
-        <WebhookSettings :key="selected" :channel="selected" @loaded="onChannelLoaded(selected, $event)" />
-      </SpotlightCard>
-    </div>
+      <NotificationPolicyCard />
+    </template>
 
     <template v-else>
       <div class="kpi-grid-4">
@@ -191,6 +194,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Search, Trash2 } from 'lucide-vue-next'
 import SpotlightCard from '@/components/SpotlightCard.vue'
 import WebhookSettings from '@/components/WebhookSettings.vue'
+import NotificationPolicyCard from '@/components/NotificationPolicyCard.vue'
 import { useToast } from '@/composables/useToast'
 import { adminApi } from '@/api/admin'
 import { reportDate } from '@/api/reports'

@@ -195,6 +195,11 @@ func (a *Admin) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sunpanel/admin-setup", a.requireAuth(a.sunPanelAdminSetup))
 	mux.HandleFunc("GET /api/config", a.requireAuth(a.getConfig))
 	mux.HandleFunc("PUT /api/config", a.requireAuth(a.putConfig))
+	mux.HandleFunc("GET /api/config/snapshots", a.requireAuth(a.listConfigSnapshots))
+	mux.HandleFunc("GET /api/config/snapshots/{id}/diff", a.requireAuth(a.diffConfigSnapshot))
+	mux.HandleFunc("POST /api/config/snapshots/{id}/rollback", a.requireAuth(a.rollbackConfigSnapshot))
+	mux.HandleFunc("POST /api/routes/{id}/wol", a.requireAuth(a.wakeRoute))
+	mux.HandleFunc("POST /api/routes/{id}/diagnose", a.requireAuth(a.diagnoseRoute))
 	mux.HandleFunc("GET /api/status", a.requireAuth(a.status))
 	a.maintenanceRoutes(mux)
 	a.webDAVBackupRoutes(mux)
@@ -666,7 +671,8 @@ func (a *Admin) putConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if input.Revision != a.store.Snapshot().Revision {
+	beforeSnapshot := a.store.Snapshot()
+	if input.Revision != beforeSnapshot.Revision {
 		apiError(w, 400, "配置已被修改，请刷新页面后重试")
 		return
 	}
@@ -679,6 +685,7 @@ func (a *Admin) putConfig(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, err.Error())
 		return
 	}
+	a.recordConfigSnapshot(beforeSnapshot.Config, beforeSnapshot.Revision, "配置变更前快照")
 	if a.proxy.subscriptions != nil {
 		a.proxy.subscriptions.Reload()
 		a.proxy.subscriptions.Trigger("")

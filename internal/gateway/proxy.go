@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ type proxyRoute struct {
 	adminUpstream    bool
 	homeAdminBlocked bool
 	route            Route
+	httpsPort        int
 	trafficID        string
 	handler          http.Handler
 	firewall         *compiledFirewall
@@ -148,6 +150,12 @@ func (p *Proxy) configurePrepared(c Config, hashes map[string]string, firewalls 
 		adminUpstream := isAdminUpstream(upstream, p.adminPort, adminAddresses)
 		homeAdminBlocked := isAdminAccessBlockedTarget(upstream, p.adminPort, adminAddresses)
 		trafficID := proxyTrafficID(r)
+		respTimeout := 60 * time.Second
+		if r.ResponseHeaderTimeoutSeconds > 0 {
+			respTimeout = time.Duration(r.ResponseHeaderTimeoutSeconds) * time.Second
+		} else if r.StreamingMode {
+			respTimeout = 10 * time.Minute
+		}
 		transport := &http.Transport{
 			Proxy:                 nil,
 			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -155,10 +163,28 @@ func (p *Proxy) configurePrepared(c Config, hashes map[string]string, firewalls 
 			MaxIdleConns:          100,
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 60 * time.Second,
+			ResponseHeaderTimeout: respTimeout,
 		}
-		if upstream.Scheme == "https" && r.UpstreamInsecureSkipVerify {
-			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+		if upstream.Scheme == "https" {
+			var tlsCfg *tls.Config
+			if r.UpstreamInsecureSkipVerify {
+				tlsCfg = &tls.Config{InsecureSkipVerify: true}
+			}
+			if customHost := strings.TrimSpace(r.UpstreamHost); customHost != "" {
+				sni := customHost
+				if h, _, err := net.SplitHostPort(customHost); err == nil {
+					sni = h
+				}
+				if sni != "" && net.ParseIP(sni) == nil {
+					if tlsCfg == nil {
+						tlsCfg = &tls.Config{}
+					}
+					tlsCfg.ServerName = sni
+				}
+			}
+			if tlsCfg != nil {
+				transport.TLSClientConfig = tlsCfg
+			}
 		}
 		h := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
@@ -176,6 +202,9 @@ func (p *Proxy) configurePrepared(c Config, hashes map[string]string, firewalls 
 				// HTTPS upstreams use their own name for both Host and SNI.
 				if upstream.Scheme == "http" {
 					pr.Out.Host = pr.In.Host
+				}
+				if customHost := strings.TrimSpace(r.UpstreamHost); customHost != "" {
+					pr.Out.Host = customHost
 				}
 				pr.Out.Header.Del("X-Real-IP")
 				pr.Out.Header.Del("CF-Connecting-IP")
@@ -211,6 +240,9 @@ func (p *Proxy) configurePrepared(c Config, hashes map[string]string, firewalls 
 						response.Body = proxyUpgradeTraffic{ReadWriteCloser: body, live: &p.liveTraffic, history: p.traffic, route: &routeCopy, id: trafficID}
 					}
 				}
+				if r.AllowIframe {
+					response.Header.Del("X-Frame-Options")
+				}
 				return nil
 			},
 			ErrorLog: log.New(io.Discard, "", 0),
@@ -222,8 +254,11 @@ func (p *Proxy) configurePrepared(c Config, hashes map[string]string, firewalls 
 				http.Error(w, "后端服务暂不可用", http.StatusBadGateway)
 			},
 		}
+		if r.StreamingMode {
+			h.FlushInterval = -1
+		}
 		group, _ := c.Group(r.GroupID)
-		entry := proxyRoute{adminUpstream: adminUpstream, homeAdminBlocked: homeAdminBlocked, route: r, trafficID: trafficID, handler: h, firewall: firewalls[r.FirewallID], groupName: group.Name}
+		entry := proxyRoute{adminUpstream: adminUpstream, homeAdminBlocked: homeAdminBlocked, route: r, httpsPort: group.HTTPSPort, trafficID: trafficID, handler: h, firewall: firewalls[r.FirewallID], groupName: group.Name}
 		if r.Auth.Enabled {
 			key := routeKey(r)
 			entry.auth = previous[key].auth
@@ -327,6 +362,16 @@ func (p *Proxy) serveGroup(groupID string, w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if route.route.TLS && r.TLS == nil {
+		if route.route.RedirectHTTPS && route.httpsPort > 0 {
+			outcome = "https_redirect"
+			message += "；自动跳转 HTTPS"
+			targetHost := host
+			if route.httpsPort != 443 {
+				targetHost = net.JoinHostPort(host, strconv.Itoa(route.httpsPort))
+			}
+			http.Redirect(w, r, "https://"+targetHost+r.URL.RequestURI(), http.StatusPermanentRedirect)
+			return
+		}
 		outcome = "https_required"
 		message += "；此规则要求 HTTPS"
 		http.Error(w, "此服务只允许 HTTPS，请使用已配置的外网 HTTPS 端口", http.StatusUpgradeRequired)

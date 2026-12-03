@@ -21,7 +21,7 @@ func (p StoragePaths) file(name string) string {
 	if strings.HasPrefix(name, "sunpanel/") {
 		return filepath.Join(p.sunPanelDir(), filepath.FromSlash(strings.TrimPrefix(name, "sunpanel/")))
 	}
-	if name == "state.json" {
+	if name == "state.json" || name == "config-snapshots.json" {
 		return filepath.Join(p.Config, name)
 	}
 	if strings.HasPrefix(name, "logs/") {

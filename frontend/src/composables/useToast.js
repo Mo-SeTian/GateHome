@@ -20,7 +20,8 @@ const faultEventMeta = {
   certificate: { category: 'cert', path: '/routes/certificates', warnType: 'warning' },
   ddns: { category: 'ddns', path: '/routes/ddns' },
   mihomo: { category: 'mihomo', path: '/mihomo' },
-  security: { category: 'waf', path: '/logs/ip-blocks', warnType: 'warning' }
+  security: { category: 'waf', path: '/logs/ip-blocks', warnType: 'warning' },
+  digest: { category: 'system', path: '/runtime', warnType: 'info' }
 }
 
 function mergeFaultHistory(events) {

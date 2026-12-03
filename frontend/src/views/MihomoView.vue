@@ -143,6 +143,8 @@
         v-if="status"
         :status="status"
         :active="activeTab === 'analytics'"
+        :target-options="ruleTargetOptions"
+        @updated="applyStatus"
       />
     </section>
 

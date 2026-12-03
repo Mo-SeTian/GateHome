@@ -363,6 +363,7 @@
               <th>流量占比</th>
               <th>连接数</th>
               <th>最近活跃</th>
+              <th v-if="canQuickRule">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -388,6 +389,16 @@
               </td>
               <td class="mono nowrap-cell">{{ formatInt(row.connections) }}</td>
               <td class="muted-meta nowrap-cell">{{ formatRelativeUnix(row.last_seen) }}</td>
+              <td v-if="canQuickRule" class="nowrap-cell">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm quick-rule-btn"
+                  :aria-label="`将 ${row.name} 加入自定义分流`"
+                  @click="openQuickRule(row)"
+                >
+                  <Plus :size="13" aria-hidden="true" /> 分流
+                </button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -396,22 +407,124 @@
         {{ selectedRule || searchQuery ? '当前筛选条件下没有匹配的流量明细记录。' : '当前时间窗口暂无流量明细。' }}
       </p>
     </SpotlightCard>
+
+    <dialog ref="quickRuleDialog" class="modal-dialog quick-rule-dialog" aria-labelledby="analytics-quick-rule-title">
+      <template v-if="quickStep === 'edit'">
+        <div class="modal-header">
+          <div class="modal-title-row">
+            <h2 id="analytics-quick-rule-title" class="modal-title">快速加入自定义分流</h2>
+            <span class="badge badge-brand">插入顶部优先</span>
+          </div>
+          <button type="button" class="close-modal-btn" aria-label="关闭" @click="quickRuleDialog?.close()">
+            <X :size="18" />
+          </button>
+        </div>
+        <form id="analytics-quick-rule-form" class="modal-body quick-rule-body" @submit.prevent="submitQuickRule">
+          <p v-if="quickError" class="report-error" role="alert">{{ quickError }}</p>
+          <div class="quick-context-row">
+            <strong class="mono">{{ quickSourceRow?.name }}</strong>
+            <span class="badge badge-neutral">当前：{{ quickSourceRow?.rule || 'MATCH' }} → {{ quickSourceRow?.proxy || 'DIRECT' }}</span>
+          </div>
+          <div v-if="candidateChips.length" class="quick-field">
+            <span>匹配粒度快捷选择</span>
+            <div class="quick-chips-row">
+              <button
+                v-for="chip in candidateChips"
+                :key="chip.key"
+                type="button"
+                class="chip-btn"
+                :class="{ active: activeChipKey === chip.key }"
+                @click="applyCandidateChip(chip)"
+              >
+                {{ chip.label }}
+              </button>
+            </div>
+          </div>
+          <div class="quick-form-grid">
+            <label class="quick-field">
+              <span>规则类型</span>
+              <select v-model="quickForm.type" name="analytics_quick_rule_type" class="form-input">
+                <option value="DOMAIN-SUFFIX">DOMAIN-SUFFIX（域名后缀）</option>
+                <option value="DOMAIN">DOMAIN（精确域名）</option>
+                <option value="DOMAIN-KEYWORD">DOMAIN-KEYWORD（关键字）</option>
+                <option value="IP-CIDR">IP-CIDR（目标 IP 段）</option>
+                <option value="IP-CIDR6">IP-CIDR6（IPv6 目标段）</option>
+              </select>
+            </label>
+            <label class="quick-field">
+              <span>目标策略组</span>
+              <select v-model="quickForm.target" name="analytics_quick_rule_target" class="form-input" required>
+                <option v-for="t in resolvedTargetOptions" :key="t" :value="t">{{ t }}</option>
+              </select>
+            </label>
+          </div>
+          <label class="quick-field">
+            <span>匹配值</span>
+            <input
+              v-model.trim="quickForm.value"
+              name="analytics_quick_rule_value"
+              class="form-input mono"
+              required
+              @input="activeChipKey = ''"
+            />
+          </label>
+          <label class="quick-field">
+            <span>备注（可选）</span>
+            <input v-model.trim="quickForm.comment" name="analytics_quick_rule_comment" class="form-input" maxlength="256" />
+          </label>
+          <label v-if="supportsNoResolve" class="toggle-row">
+            <span>跳过 DNS 解析 (no-resolve)</span>
+            <input v-model="quickForm.no_resolve" name="analytics_quick_rule_no_resolve" type="checkbox" />
+          </label>
+          <div class="rule-preview-box">
+            <span class="rule-preview-label">将写入自定义分流配置</span>
+            <code class="mono">{{ liveRulePreview }}</code>
+          </div>
+        </form>
+        <footer class="modal-footer">
+          <button type="button" class="btn btn-secondary" :disabled="submittingQuickRule" @click="quickRuleDialog?.close()">取消</button>
+          <button type="submit" form="analytics-quick-rule-form" class="btn btn-primary" :disabled="submittingQuickRule">
+            {{ submittingQuickRule ? '保存中…' : '加入自定义分流' }}
+          </button>
+        </footer>
+      </template>
+      <template v-else>
+        <div class="modal-header">
+          <h2 id="analytics-quick-rule-title" class="modal-title">已写入自定义分流</h2>
+          <button type="button" class="close-modal-btn" aria-label="关闭" @click="quickRuleDialog?.close()">
+            <X :size="18" />
+          </button>
+        </div>
+        <div class="modal-body quick-rule-body">
+          <p class="form-note">规则 <code class="mono">{{ savedQuickPreview }}</code> 已置顶写入，当前内核正在运行，建议立即热重载使其生效。</p>
+        </div>
+        <footer class="modal-footer">
+          <button type="button" class="btn btn-secondary" :disabled="reloadingQuick" @click="quickRuleDialog?.close()">稍后手动重载</button>
+          <button type="button" class="btn btn-primary" :disabled="reloadingQuick" @click="reloadAfterQuickRule">
+            {{ reloadingQuick ? '重载中…' : '立即热重载生效' }}
+          </button>
+        </footer>
+      </template>
+    </dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RefreshCw, Trash2, Workflow } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Plus, RefreshCw, Trash2, Workflow, X } from 'lucide-vue-next'
 import SpotlightCard from '@/components/SpotlightCard.vue'
 import ReportTableScroll from '@/components/ReportTableScroll.vue'
 import { adminApi } from '@/api/admin'
 import { formatBytes } from '@/api/reports'
+import { deriveConnectionRuleCandidates, formatMihomoRulePreview } from '@/composables/mihomoRuleHelper'
 import { useToast } from '@/composables/useToast'
 
 const props = defineProps({
   status: { type: Object, default: null },
-  active: { type: Boolean, default: false }
+  active: { type: Boolean, default: false },
+  targetOptions: { type: Array, default: () => [] }
 })
+const emit = defineEmits(['updated'])
 
 const toast = useToast()
 
@@ -767,6 +880,116 @@ function selectRule(key) {
 
 function onToggleZero() {
   fetchAnalytics(false)
+}
+
+const canQuickRule = computed(() => activeDim.value === 'domains' || activeDim.value === 'ips')
+const quickRuleDialog = ref(null)
+const quickStep = ref('edit')
+const quickSourceRow = ref(null)
+const candidateChips = ref([])
+const activeChipKey = ref('')
+const quickError = ref('')
+const submittingQuickRule = ref(false)
+const reloadingQuick = ref(false)
+const savedQuickPreview = ref('')
+const quickForm = reactive({
+  type: 'DOMAIN-SUFFIX',
+  value: '',
+  target: 'DIRECT',
+  no_resolve: false,
+  comment: ''
+})
+
+const resolvedTargetOptions = computed(() => {
+  const list = Array.isArray(props.targetOptions) && props.targetOptions.length
+    ? [...props.targetOptions]
+    : ['DIRECT', 'REJECT']
+  if (quickForm.target && !list.includes(quickForm.target)) list.unshift(quickForm.target)
+  return list
+})
+const supportsNoResolve = computed(() => quickForm.type === 'IP-CIDR' || quickForm.type === 'IP-CIDR6')
+const liveRulePreview = computed(() => formatMihomoRulePreview({
+  type: quickForm.type,
+  value: quickForm.value,
+  target: quickForm.target,
+  no_resolve: supportsNoResolve.value ? quickForm.no_resolve : false
+}))
+
+function openQuickRule(row) {
+  quickSourceRow.value = row
+  quickStep.value = 'edit'
+  quickError.value = ''
+  const isIP = activeDim.value === 'ips'
+  const syntheticConn = {
+    metadata: isIP ? { destinationIP: row.name } : { host: row.name }
+  }
+  const chips = deriveConnectionRuleCandidates(syntheticConn)
+  candidateChips.value = chips
+  const first = chips[0] || {
+    key: '',
+    type: isIP ? (row.name?.includes(':') ? 'IP-CIDR6' : 'IP-CIDR') : 'DOMAIN-SUFFIX',
+    value: row.name || '',
+    no_resolve: isIP
+  }
+  activeChipKey.value = first.key || ''
+  quickForm.type = first.type
+  quickForm.value = first.value
+  quickForm.no_resolve = Boolean(first.no_resolve)
+  quickForm.target = resolvedTargetOptions.value[0] || 'DIRECT'
+  quickForm.comment = row.name ? `来自流量统计 ${row.name}` : '来自流量统计'
+  quickRuleDialog.value?.showModal()
+}
+
+function applyCandidateChip(chip) {
+  activeChipKey.value = chip.key
+  quickForm.type = chip.type
+  quickForm.value = chip.value
+  quickForm.no_resolve = Boolean(chip.no_resolve)
+}
+
+async function submitQuickRule() {
+  if (submittingQuickRule.value) return
+  quickError.value = ''
+  submittingQuickRule.value = true
+  try {
+    const running = Boolean(props.status?.running)
+    const res = await adminApi.addMihomoRule({
+      type: quickForm.type,
+      value: quickForm.value,
+      target: quickForm.target,
+      no_resolve: supportsNoResolve.value ? quickForm.no_resolve : false,
+      enabled: true,
+      comment: quickForm.comment,
+      skip_reload: running
+    })
+    emit('updated', res)
+    if (running) {
+      savedQuickPreview.value = liveRulePreview.value
+      quickStep.value = 'reload'
+    } else {
+      quickRuleDialog.value?.close()
+      toast.success('已加入自定义分流（内核未运行，启动时将自动应用）')
+    }
+  } catch (err) {
+    quickError.value = err.message || '添加分流规则失败'
+  } finally {
+    submittingQuickRule.value = false
+  }
+}
+
+async function reloadAfterQuickRule() {
+  if (reloadingQuick.value) return
+  reloadingQuick.value = true
+  try {
+    const res = await adminApi.reloadMihomo()
+    emit('updated', res)
+    quickRuleDialog.value?.close()
+    toast.success('Mihomo 配置已热重载生效')
+  } catch (err) {
+    toast.error(err.message || '重载配置失败')
+  } finally {
+    reloadingQuick.value = false
+  }
 }
 
 async function clearHistory() {
@@ -1393,6 +1616,49 @@ onBeforeUnmount(() => {
 .share-fill { height: 100%; border-radius: 99px; background: var(--brand-gradient); }
 .share-pct { font-size: 11.5px; width: 44px; text-align: right; }
 .mono { font-family: var(--mono); }
+.quick-rule-btn { min-height: 30px; padding: 4px 9px; font-size: 12px; }
+.quick-rule-dialog { width: min(560px, 94vw); }
+.quick-rule-body { display: grid; gap: 12px; }
+.modal-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.quick-context-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+}
+.quick-field { display: grid; gap: 6px; font-size: 12px; color: var(--ink-secondary); }
+.quick-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.quick-chips-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-btn {
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--strip-bg);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.chip-btn.active {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: var(--brand);
+  color: var(--brand-light);
+  font-weight: 600;
+}
+.rule-preview-box {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px dashed var(--line);
+  font-size: 12px;
+}
+.rule-preview-label { color: var(--muted); }
 
 @media (max-width: 1120px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1400,6 +1666,7 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 640px) {
   .kpi-grid,
+  .quick-form-grid,
   .donut-layout { grid-template-columns: minmax(0, 1fr); }
   .search-input { min-width: 0; width: 100%; }
   .search-sort { width: 100%; }

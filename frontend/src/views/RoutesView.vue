@@ -246,6 +246,23 @@
             <div class="card-actions">
               <span class="service-protocol">{{ route.tls ? 'HTTPS' : 'HTTP' }}</span>
               <div class="action-btn-group">
+                <button
+                  v-if="route.wol_mac"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  :disabled="isSavingConfig || wakingRouteId === route.id"
+                  :title="`向 ${route.wol_mac} 发送局域网唤醒魔术包`"
+                  @click="wakeRoute(route)"
+                >
+                  <Power :size="13" /> {{ wakingRouteId === route.id ? '唤醒中…' : '唤醒' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  @click="openDiagnose(route)"
+                >
+                  <Activity :size="13" /> 诊断
+                </button>
                 <RouterLink class="btn btn-ghost btn-sm" :to="{ path: '/logs/traffic', query: { rule: route.id } }">查看流量</RouterLink>
                 <button
                   v-if="route.enabled"
@@ -411,6 +428,71 @@
               required
           /></label>
         </fieldset>
+        <details class="advanced-section">
+          <summary>高级转发与网络唤醒 (WOL)</summary>
+          <div class="advanced-body">
+            <div class="toggles-group">
+              <label v-if="routeDraft.tls" class="toggle-row">
+                <span>HTTP 访问自动跳转 HTTPS（308）</span>
+                <input v-model="routeDraft.redirect_https" name="redirect_https" type="checkbox" />
+              </label>
+              <label class="toggle-row">
+                <span>流式响应模式（SSE / AI 接口即时 Flush）</span>
+                <input v-model="routeDraft.streaming_mode" name="streaming_mode" type="checkbox" />
+              </label>
+              <label class="toggle-row">
+                <span>允许 iframe 嵌入（移除 X-Frame-Options）</span>
+                <input v-model="routeDraft.allow_iframe" name="allow_iframe" type="checkbox" />
+              </label>
+            </div>
+            <div class="form-row-2">
+              <label class="form-group">
+                响应头超时（秒，留空默认 60）
+                <input
+                  v-model.number="routeDraft.response_header_timeout_seconds"
+                  name="response_header_timeout_seconds"
+                  type="number"
+                  class="form-input mono-text"
+                  min="5"
+                  max="3600"
+                  placeholder="例如：300（留空则默认 60s，流式模式 600s）"
+                />
+              </label>
+              <label class="form-group">
+                自定义上游 Host 请求头（可选）
+                <input
+                  v-model="routeDraft.upstream_host"
+                  name="upstream_host"
+                  class="form-input mono-text"
+                  maxlength="253"
+                  placeholder="例如：internal.service.local"
+                />
+              </label>
+            </div>
+            <div class="form-row-2">
+              <label class="form-group">
+                Wake-on-LAN MAC 地址（可选）
+                <input
+                  v-model="routeDraft.wol_mac"
+                  name="wol_mac"
+                  class="form-input mono-text"
+                  maxlength="32"
+                  placeholder="AA:BB:CC:DD:EE:FF"
+                />
+              </label>
+              <label class="form-group">
+                WOL 广播地址（可选）
+                <input
+                  v-model="routeDraft.wol_broadcast"
+                  name="wol_broadcast"
+                  class="form-input mono-text"
+                  maxlength="64"
+                  placeholder="默认 255.255.255.255:9，如 192.168.1.255:9"
+                />
+              </label>
+            </div>
+          </div>
+        </details>
         <RouteImagePicker v-if="routeOpen" v-model="routeDraft.image" @busy="imageBusy = $event" />
       </form>
       <footer class="modal-footer">
@@ -610,6 +692,49 @@
         <button type="button" class="btn btn-secondary" @click="healthDetailDialog.close()">关闭</button>
       </div>
     </dialog>
+    <dialog ref="diagnoseDialog" class="modal-dialog diagnose-dialog" aria-labelledby="route-diagnose-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="route-diagnose-title" class="modal-title">
+            反代一键诊断{{ diagnosingRoute ? ` · ${diagnosingRoute.name || diagnosingRoute.host}` : '' }}
+          </h2>
+          <p v-if="diagnoseResult" class="form-note mono-text">
+            {{ diagnoseResult.host }} → {{ diagnoseResult.upstream }}（来访 IP: {{ diagnoseResult.client_ip || '—' }}）
+          </p>
+        </div>
+        <button aria-label="关闭" class="close-modal-btn" @click="diagnoseDialog.close()">
+          <X :size="18" />
+        </button>
+      </div>
+      <div class="modal-body">
+        <p v-if="diagnoseLoading" class="form-note" role="status">正在依次检测 DNS 解析、TLS 证书、上游连通性与防火墙策略…</p>
+        <p v-else-if="diagnoseError" class="page-error" role="alert">{{ diagnoseError }}</p>
+        <div v-else-if="diagnoseResult" class="diagnose-steps">
+          <div v-for="step in diagnoseResult.steps" :key="step.id" class="diagnose-step" :class="`is-${step.status}`">
+            <div class="diagnose-step-head">
+              <strong>{{ step.title }}</strong>
+              <span class="diagnostic-badge" :class="step.status === 'ok' ? 'status-ok' : step.status === 'warn' ? 'status-warn' : 'status-bad'">
+                {{ step.status === 'ok' ? '通过' : step.status === 'warn' ? '注意' : '异常' }}
+              </span>
+            </div>
+            <p class="diagnose-detail">{{ step.detail }}</p>
+            <p v-if="step.suggestion" class="diagnose-suggestion">建议：{{ step.suggestion }}</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" @click="diagnoseDialog.close()">关闭</button>
+        <button
+          v-if="diagnosingRoute"
+          type="button"
+          class="btn btn-primary"
+          :disabled="diagnoseLoading"
+          @click="runDiagnose(diagnosingRoute)"
+        >
+          {{ diagnoseLoading ? '诊断中…' : '重新诊断' }}
+        </button>
+      </div>
+    </dialog>
     <dialog
       ref="discoveryDialog"
       class="modal-dialog"
@@ -640,6 +765,7 @@ import { newID } from '@/api/ids'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  Activity,
   AlertCircle,
   ArrowRight,
   ArrowUp,
@@ -648,6 +774,7 @@ import {
   Code2,
   Download,
   Images,
+  Power,
   Server,
   Shield,
   Tv,
@@ -712,7 +839,14 @@ const routeDialog = ref(null)
 const groupDialog = ref(null)
 const healthDialog = ref(null)
 const healthDetailDialog = ref(null)
+const diagnoseDialog = ref(null)
 const discoveryDialog = ref(null)
+const diagnosingRoute = ref(null)
+const diagnoseResult = ref(null)
+const diagnoseLoading = ref(false)
+const diagnoseError = ref('')
+const wakingRouteId = ref('')
+let wolPollTimer = null
 const routeOpen = ref(false)
 const discoveryOpen = ref(false)
 const originalRouteId = ref(null)
@@ -882,6 +1016,13 @@ function openRoute(route) {
         host: '',
         upstream: '',
         upstream_insecure_skip_verify: false,
+        upstream_host: '',
+        redirect_https: false,
+        streaming_mode: false,
+        response_header_timeout_seconds: '',
+        allow_iframe: false,
+        wol_mac: '',
+        wol_broadcast: '',
         tls: false,
         enabled: true,
         firewall_id: '',
@@ -891,6 +1032,13 @@ function openRoute(route) {
         auth: { enabled: false, username: '', failure_limit: 5, freeze_seconds: 3600 }
       }
   routeDraft.value.upstream_insecure_skip_verify = Boolean(routeDraft.value.upstream_insecure_skip_verify)
+  routeDraft.value.upstream_host = routeDraft.value.upstream_host || ''
+  routeDraft.value.redirect_https = Boolean(routeDraft.value.redirect_https)
+  routeDraft.value.streaming_mode = Boolean(routeDraft.value.streaming_mode)
+  routeDraft.value.response_header_timeout_seconds = routeDraft.value.response_header_timeout_seconds || ''
+  routeDraft.value.allow_iframe = Boolean(routeDraft.value.allow_iframe)
+  routeDraft.value.wol_mac = routeDraft.value.wol_mac || ''
+  routeDraft.value.wol_broadcast = routeDraft.value.wol_broadcast || ''
   routeDraft.value.maintenance = Boolean(routeDraft.value.maintenance)
   routeDraft.value.maintenance_message = routeDraft.value.maintenance_message || ''
   routeDraft.value.auth = {
@@ -935,6 +1083,13 @@ async function saveRoute() {
       upstream_insecure_skip_verify:
         /^https:\/\//i.test(routeDraft.value.upstream.trim()) &&
         Boolean(routeDraft.value.upstream_insecure_skip_verify),
+      upstream_host: (routeDraft.value.upstream_host || '').trim(),
+      redirect_https: Boolean(routeDraft.value.tls) && Boolean(routeDraft.value.redirect_https),
+      streaming_mode: Boolean(routeDraft.value.streaming_mode),
+      response_header_timeout_seconds: Number(routeDraft.value.response_header_timeout_seconds) || 0,
+      allow_iframe: Boolean(routeDraft.value.allow_iframe),
+      wol_mac: (routeDraft.value.wol_mac || '').trim(),
+      wol_broadcast: (routeDraft.value.wol_broadcast || '').trim(),
       maintenance: Boolean(routeDraft.value.maintenance),
       maintenance_message: (routeDraft.value.maintenance_message || '').trim(),
       auth: { ...routeDraft.value.auth, freeze_seconds: Number(freezeMinutes.value) * 60 }
@@ -1052,6 +1207,54 @@ async function copyURL(url) {
 function showHealth(route) {
   healthDetail.value = health.value?.routes?.[route.id] ?? null
   healthDetailDialog.value.showModal()
+}
+async function openDiagnose(route) {
+  diagnosingRoute.value = route
+  diagnoseDialog.value.showModal()
+  await runDiagnose(route)
+}
+async function runDiagnose(route) {
+  if (!route?.id) return
+  diagnoseLoading.value = true
+  diagnoseError.value = ''
+  diagnoseResult.value = null
+  try {
+    diagnoseResult.value = await adminApi.diagnoseRoute(route.id)
+  } catch (err) {
+    diagnoseError.value = err.message || '诊断执行失败'
+  } finally {
+    diagnoseLoading.value = false
+  }
+}
+async function wakeRoute(route) {
+  if (!route?.id || wakingRouteId.value === route.id) return
+  wakingRouteId.value = route.id
+  clearInterval(wolPollTimer)
+  try {
+    const res = await adminApi.wakeRoute(route.id)
+    toast.success(res.message || `已向 ${route.wol_mac} 发送唤醒魔术包`)
+    let attempts = 0
+    wolPollTimer = setInterval(async () => {
+      attempts += 1
+      await refreshHealth()
+      const currentHealth = health.value?.routes?.[route.id]
+      if (currentHealth?.healthy) {
+        clearInterval(wolPollTimer)
+        wolPollTimer = null
+        wakingRouteId.value = ''
+        toast.success(`「${route.name || route.host}」已唤醒并上线`)
+        return
+      }
+      if (attempts >= 10) {
+        clearInterval(wolPollTimer)
+        wolPollTimer = null
+        wakingRouteId.value = ''
+      }
+    }, 3000)
+  } catch (err) {
+    wakingRouteId.value = ''
+    toast.error(err.message || '发送唤醒包失败')
+  }
 }
 const alertDelayPresets = [
   { label: '默认 (连续 2 次)', value: 0 },
@@ -1207,6 +1410,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onRoutesVisibility)
   clearInterval(healthTimer)
+  clearInterval(wolPollTimer)
   controller.abort()
   routePassword.value = ''
 })
@@ -1481,6 +1685,48 @@ onUnmounted(() => {
   font-weight: 600;
 }
 .delay-warn-note { color: var(--warn); margin-top: 4px; }
+.advanced-section {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  padding: 10px 12px;
+}
+.advanced-section summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  user-select: none;
+}
+.advanced-body {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.diagnose-dialog { width: min(620px, 94vw); }
+.diagnose-steps { display: grid; gap: 10px; }
+.diagnose-step {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--strip-bg);
+  display: grid;
+  gap: 6px;
+}
+.diagnose-step.is-error { border-color: rgba(239, 68, 68, 0.45); }
+.diagnose-step.is-warn { border-color: rgba(245, 158, 11, 0.45); }
+.diagnose-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.diagnostic-badge.status-warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--warn);
+}
+.diagnose-detail { margin: 0; font-size: 13px; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.diagnose-suggestion { margin: 0; font-size: 12px; color: var(--brand-light); overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
   .route-group-header { flex-wrap: wrap; padding: 10px 12px; }

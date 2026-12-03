@@ -287,6 +287,7 @@
       </ReportTableScroll>
       <p v-else class="report-empty">{{ listing ? '正在读取目录…' : '尚未读取到远程 GateHome 备份' }}</p>
     </SpotlightCard>
+    <ConfigSnapshotsCard @rolled-back="reload" />
   </div>
 </template>
 <script setup>
@@ -298,6 +299,7 @@ import SpotlightCard from '@/components/SpotlightCard.vue'
 import SecretInput from '@/components/SecretInput.vue'
 import BackupCapacity from '@/components/BackupCapacity.vue'
 import MaintenancePreview from '@/components/MaintenancePreview.vue'
+import ConfigSnapshotsCard from '@/components/ConfigSnapshotsCard.vue'
 import { adminApi } from '@/api/admin'
 import { maintenanceApi, webDAVConnectionPayload, webDAVPayload, maintenancePhase, downloadBackup } from '@/api/maintenance'
 import { formatBytes, reportDate } from '@/api/reports'

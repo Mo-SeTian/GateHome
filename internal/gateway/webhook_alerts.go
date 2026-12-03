@@ -331,6 +331,8 @@ func alertTypeLabel(kind string) string {
 		return "代理分流"
 	case "security":
 		return "安全防护"
+	case "digest":
+		return "运维简报"
 	case "test":
 		return "测试通知"
 	default:
@@ -536,20 +538,47 @@ func (a *Admin) deliverWebhook(ctx context.Context) bool {
 	return a.deliverNotification(ctx, func(s *State) *alertQueue { return &s.Alerts.alertQueue }, postWebhook)
 }
 
+func isQuietBypassEvent(kind string) bool {
+	return kind == "test" || kind == "digest"
+}
+
+func deliverablePendingIndex(s State, settings alertQueue, now time.Time) int {
+	if !settings.Enabled || len(settings.Pending) == 0 {
+		return -1
+	}
+	if !s.NoticePolicy.inQuietHours(now) {
+		return 0
+	}
+	for i, ev := range settings.Pending {
+		if isQuietBypassEvent(ev.Type) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (a *Admin) deliverNotification(ctx context.Context, queue func(*State) *alertQueue, send func(context.Context, State, webhookEvent) error) bool {
 	s := a.store.Snapshot()
 	settings := queue(&s)
-	if !settings.Enabled || len(settings.Pending) == 0 {
+	idx := deliverablePendingIndex(s, *settings, time.Now())
+	if idx < 0 {
 		return false
 	}
-	event := settings.Pending[0]
+	event := settings.Pending[idx]
 	sendErr := send(ctx, s, event)
 	if ctx.Err() != nil {
 		return true
 	}
 	err := a.store.changeWebhook(func(next *State) bool {
 		settings := queue(next)
-		if len(settings.Pending) == 0 || settings.Pending[0].ID != event.ID {
+		pos := -1
+		for i, item := range settings.Pending {
+			if item.ID == event.ID {
+				pos = i
+				break
+			}
+		}
+		if pos < 0 {
 			return false
 		}
 		if sendErr != nil {
@@ -560,7 +589,7 @@ func (a *Admin) deliverNotification(ctx context.Context, queue func(*State) *ale
 			return true
 		}
 		settings.LastError = ""
-		settings.Pending = settings.Pending[1:]
+		settings.Pending = slices.Delete(settings.Pending, pos, pos+1)
 		return true
 	})
 	if err != nil && a.logs != nil {
@@ -577,9 +606,20 @@ func (a *Admin) StartWebhookAlerts(ctx context.Context) {
 			a.mihomo.RunAutoUpdateTick(ctx, now)
 			a.mihomo.EvaluateSubscriptionAlerts(now)
 		}
+		a.checkScheduledDigest(now)
 	})
-	go a.runAlertDelivery(ctx, a.deliverWebhook, func(s State) int { return len(s.Alerts.Pending) })
-	go a.runAlertDelivery(ctx, a.deliverWxPusher, func(s State) int { return len(s.WxPusher.Pending) })
+	go a.runAlertDelivery(ctx, a.deliverWebhook, func(s State) int {
+		if deliverablePendingIndex(s, s.Alerts.alertQueue, time.Now()) < 0 {
+			return 0
+		}
+		return len(s.Alerts.Pending)
+	})
+	go a.runAlertDelivery(ctx, a.deliverWxPusher, func(s State) int {
+		if deliverablePendingIndex(s, s.WxPusher.alertQueue, time.Now()) < 0 {
+			return 0
+		}
+		return len(s.WxPusher.Pending)
+	})
 }
 
 func runAlertTicker(ctx context.Context, interval time.Duration, check func()) {
@@ -630,6 +670,9 @@ func (a *Admin) webhookRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/notifications/history", a.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, append([]webhookEvent{}, a.store.Snapshot().NoticeHistory.Events...))
 	}))
+	mux.HandleFunc("GET /api/notifications/policy", a.requireAuth(a.getNotificationPolicy))
+	mux.HandleFunc("PUT /api/notifications/policy", a.requireAuth(a.putNotificationPolicy))
+	mux.HandleFunc("POST /api/notifications/digest/send", a.requireAuth(a.sendNotificationDigestNow))
 	mux.HandleFunc("GET /api/notifications/webhook", a.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		webhookSummary(w, a.store.Snapshot())
 	}))
