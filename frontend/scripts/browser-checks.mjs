@@ -312,7 +312,7 @@ try {
     forwards: ['端口转发 · GateHome', ['网关接入']],
     'routes/forwards': ['端口转发 · GateHome', ['网关接入']],
     'remote-home': ['远程回家 · GateHome', ['远程回家', 'WireGuard']],
-    wol: ['局域网唤醒 · GateHome', ['局域网唤醒']],
+    wol: ['局域网主机 · GateHome', ['局域网主机']],
     mihomo: ['代理分流 · GateHome', ['代理分流']],
     ddns: ['动态域名 · GateHome', ['网关接入']],
     'routes/ddns': ['动态域名 · GateHome', ['网关接入']],
@@ -2669,7 +2669,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 })
   console.log('PASS mihomo: analytics chain flow, 3 custom ports, custom group, custom rule, dual YAML view and responsive 320px/390px layout')
 
-  // Standalone Wake-on-LAN page (/wol): ARP import + CRUD + wake + responsive 320px/390px
+  // Standalone LAN Hosts & Wake-on-LAN page (/wol): ARP import + CRUD + Agent report/deploy + 320px/390px layout
   await page.route('**/api/wol/arp', routeHandler => routeHandler.fulfill({
     json: { neighbors: [{ ip: '192.168.2.88', mac: 'AA:BB:CC:DD:EE:88', interface: 'eth0' }] }
   }))
@@ -2682,15 +2682,51 @@ try {
   const wolModal = page.locator('.wol-dialog')
   await wolModal.locator('input[name="name"]').fill('测试工作站')
   await wolModal.locator('input[name="broadcast"]').fill('127.0.0.1:9')
-  await wolModal.getByRole('button', { name: '保存设备' }).click()
-  const wolCard = wolPage.locator('.wol-card', { hasText: '测试工作站' })
-  await wolCard.waitFor()
-  await wolCard.getByRole('button', { name: '编辑 测试工作站' }).click()
+  await wolModal.locator('select[name="monitor_mode"]').selectOption('agent')
+  await wolModal.getByRole('button', { name: '保存主机' }).click()
+  const hostTab = wolPage.locator('.host-tab', { hasText: '测试工作站' })
+  await hostTab.waitFor()
+  const heroPanel = wolPage.locator('.hero-panel')
+  await heroPanel.getByRole('heading', { name: '测试工作站' }).waitFor()
+
+  // Open Windows Agent deploy modal, read token, and send real hardware report
+  await heroPanel.getByRole('button', { name: 'Windows 小软件', exact: true }).click()
+  const agentModal = page.locator('.agent-dialog')
+  const tokenEl = agentModal.locator('.token-val').filter({ hasText: /^gh_ag_/ })
+  await tokenEl.waitFor()
+  const agentToken = (await tokenEl.innerText()).trim()
+  assert.ok(agentToken.startsWith('gh_ag_'), `expected generated token, got ${agentToken}`)
+  await agentModal.getByRole('button', { name: '完成', exact: true }).click()
+  const agentRes = await fetch(`http://127.0.0.1:${port}/api/agent/report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${agentToken}` },
+    body: JSON.stringify({
+      hostname: 'TEST-WIN',
+      os: 'Windows 11 Pro 24H2',
+      agent_version: 'gatehome-agent v1.2.1-beta.17',
+      uptime_seconds: 120,
+      cpu: { model: 'AMD Ryzen 7 7800X3D', cores: 8, threads: 16, usage: 24.5, freq_ghz: 4.65 },
+      gpu: { model: 'NVIDIA GeForce RTX 4080 SUPER', usage: 38, vram_used_gb: 5.4, vram_total_gb: 16, temp_c: 49, power_w: 118 },
+      ram: { used_gb: 16.4, total_gb: 32, usage: 51.3 },
+      disks: [{ label: '系统盘 C:', mount: 'C:', used_gb: 184, total_gb: 270, usage: 68.1 }],
+      net: { rx_mbps: 4.2, tx_mbps: 1.1 }
+    })
+  })
+  assert.equal(agentRes.status, 200, 'real agent report should succeed')
+  await wolPage.getByRole('button', { name: '立即刷新', exact: true }).click()
+  await heroPanel.getByText('AMD Ryzen 7 7800X3D').waitFor()
+  await heroPanel.getByText('NVIDIA GeForce RTX 4080 SUPER').waitFor()
+
+  // Edit & Wake
+  await heroPanel.getByRole('button', { name: '编辑主机', exact: true }).click()
   await wolModal.locator('input[name="name"]').fill('测试工作站 Pro')
-  await wolModal.getByRole('button', { name: '保存设备' }).click()
-  const editedWolCard = wolPage.locator('.wol-card', { hasText: '测试工作站 Pro' })
-  await editedWolCard.waitFor()
-  await editedWolCard.getByRole('button', { name: '一键唤醒' }).click()
+  await wolModal.getByRole('button', { name: '保存主机', exact: true }).click()
+  await wolPage.locator('.host-tab', { hasText: '测试工作站 Pro' }).waitFor()
+  await heroPanel.getByRole('heading', { name: '测试工作站 Pro' }).waitFor()
+  await heroPanel.getByRole('button', { name: '一键唤醒', exact: true }).click()
+
+  // Verify 7d/30d switch and 390px/320px responsive layout with hardware cards visible
+  await wolPage.getByRole('button', { name: '近 30 天', exact: true }).click()
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
     await page.waitForFunction(() => (document.querySelector('.wol-page')?.clientWidth || 0) >= 260)
@@ -2699,10 +2735,10 @@ try {
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
   page.once('dialog', d => d.accept())
-  await editedWolCard.getByRole('button', { name: '删除 测试工作站 Pro' }).click()
-  await editedWolCard.waitFor({ state: 'detached' })
+  await heroPanel.getByRole('button', { name: '删除主机', exact: true }).click()
+  await heroPanel.waitFor({ state: 'detached' })
   await page.unroute('**/api/wol/arp')
-  console.log('PASS standalone WOL: ARP import, CRUD, wake trigger and 320px/390px layout')
+  console.log('PASS standalone LAN hosts: ARP import, CRUD, Windows agent deploy/telemetry, wake trigger and 320px/390px layout')
 
   assert.deepEqual(errors, [], 'browser emitted errors during regression')
   console.log('PASS mobile layout and zero browser errors; disposable fixture cleaned')
