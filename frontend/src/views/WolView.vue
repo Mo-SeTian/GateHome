@@ -5,7 +5,7 @@
         <div class="page-head-title">
           <h1>局域网主机</h1>
           <p class="page-sub">
-            远程 Wake-on-LAN 唤醒、Windows 小软件开机自动汇报、在线时长与开机次数记录，以及 CPU/GPU/内存/磁盘硬件监控
+            远程 Wake-on-LAN 唤醒、Windows 托盘小软件汇报、在线时长与硬件状态监控
           </p>
         </div>
         <div class="wol-header-actions">
@@ -325,12 +325,14 @@
           </div>
         </template>
 
-        <!-- Probe-only Fallback Banner -->
+        <!-- Agent / Probe Fallback Banner -->
         <div v-else class="fallback-banner">
           <div>
-            <h3>当前主机使用无侵入 TCP 探活模式</h3>
+            <h3>{{ activeDevice.monitor_mode === 'agent' ? 'Windows 小软件尚未连接（等待首次上报）' : '当前主机使用无侵入 TCP 探活模式' }}</h3>
             <p>
-              GateHome 会持续探测端口并记录开机时长与次数；如需查看 CPU、GPU 温度功耗、内存与磁盘详情，可在目标 Windows 电脑安装轻量小软件。
+              {{ activeDevice.monitor_mode === 'agent'
+                ? '请在目标 Windows 电脑运行下方小软件并完成令牌配置；运行后会在右下角系统托盘显示图标，支持右键手动勾选开机自启，并持续汇报 CPU、GPU、内存、磁盘与在线时长。'
+                : 'GateHome 会持续探测端口并记录开机时长与次数；如需查看 CPU、GPU 温度功耗、内存与磁盘详情，可在目标 Windows 电脑安装托盘小软件。' }}
             </p>
           </div>
           <button type="button" class="btn btn-primary btn-sm" @click="openAgentModal(activeDevice)">
@@ -342,7 +344,7 @@
 
       <!-- Bottom Split: Online Duration Bar Chart + Power Sessions Timeline -->
       <section class="split-grid">
-        <SpotlightCard>
+        <SpotlightCard class="split-card">
           <div class="sec-head">
             <h3>每日在线时长与开机次数</h3>
             <div class="seg" role="group" aria-label="统计天数范围">
@@ -352,7 +354,7 @@
           </div>
           <div class="bar-chart" :class="{ compact: barRange === '30d' }">
             <div
-              v-for="bar in activeBars"
+              v-for="(bar, idx) in activeBars"
               :key="bar.date"
               class="bar-col"
               :title="`${bar.date} · 在线 ${formatDuration(bar.online_seconds)} · 开机 ${bar.boot_count} 次`"
@@ -361,12 +363,12 @@
               <div class="bar-track">
                 <div class="bar-pill" :style="{ height: barHeightPct(bar) }"></div>
               </div>
-              <span class="bar-lbl">{{ barLabelText(bar) }}</span>
+              <span class="bar-lbl">{{ barLabelText(bar, idx) }}</span>
             </div>
           </div>
         </SpotlightCard>
 
-        <SpotlightCard>
+        <SpotlightCard class="split-card">
           <div class="sec-head">
             <h3>开关机记录</h3>
             <span class="badge badge-neutral">最近 {{ activeTele.sessions?.length || 0 }} 次</span>
@@ -385,11 +387,10 @@
           </div>
           <p v-else class="form-note">暂无开关机历史记录，主机上线后会自动生成时间线。</p>
 
-          <label class="notify-row">
+          <label class="notify-row toggle-row">
             <span>开机 / 关机离线时推送告警通知</span>
             <input
               type="checkbox"
-              class="switch"
               :checked="Boolean(activeDevice.notify_power)"
               :disabled="togglingNotify"
               @change="togglePowerNotify(activeDevice, $event.target.checked)"
@@ -414,8 +415,8 @@
     <dialog ref="agentDialog" class="modal-dialog agent-dialog" aria-labelledby="agent-dialog-title">
       <div class="modal-header">
         <div>
-          <h2 id="agent-dialog-title" class="modal-title">Windows 小软件部署与开机自启</h2>
-          <p class="form-note">纯 Go 单文件后台程序（无窗口），开机自动启动并定时向 GateHome 汇报状态</p>
+          <h2 id="agent-dialog-title" class="modal-title">Windows 小软件部署与托盘自启</h2>
+          <p class="form-note">纯 Go 单文件系统托盘程序（无黑框），支持桌面右下角显示状态图标，并可右键随时勾选或取消「开机自动启动」</p>
         </div>
         <button type="button" class="close-modal-btn" aria-label="关闭" @click="agentDialog?.close()">
           <X :size="18" />
@@ -563,9 +564,9 @@
           <input v-model.trim="draft.notes" name="notes" class="form-input" maxlength="300" placeholder="例如：BIOS 已开启 Wake on PCI-E" />
         </label>
 
-        <label class="notify-row inline-check">
+        <label class="notify-row toggle-row inline-check">
           <span>开关机状态变化时推送告警通知</span>
-          <input v-model="draft.notify_power" type="checkbox" class="switch" />
+          <input v-model="draft.notify_power" type="checkbox" />
         </label>
       </form>
       <footer class="modal-footer">
@@ -871,7 +872,10 @@ function formatShortTime(iso) {
 
 function statusChannelHeadline(dev, tele) {
   if (tele.source === 'agent') {
-    return tele.heartbeat_ago_sec >= 0 ? `${tele.heartbeat_ago_sec}s 前上报` : 'Agent 等待上线'
+    return tele.heartbeat_ago_sec >= 0 ? `${tele.heartbeat_ago_sec}s 前上报` : '等待小软件连接'
+  }
+  if (dev.monitor_mode === 'agent') {
+    return '等待小软件连接'
   }
   if (tele.state === 'online' && tele.probe_latency_ms) {
     return `${tele.probe_latency_ms} ms`
@@ -880,8 +884,8 @@ function statusChannelHeadline(dev, tele) {
 }
 
 function statusChannelSub(dev, tele) {
-  if (tele.source === 'agent') {
-    return `周期 ${dev.report_interval || 30}s · 开机自启`
+  if (tele.source === 'agent' || dev.monitor_mode === 'agent') {
+    return `周期 ${dev.report_interval || 30}s · 支持托盘自启`
   }
   if (dev.ip) {
     const port = tele.probe_port || dev.probe_port
@@ -940,8 +944,11 @@ function barValueLabel(bar) {
   return `${(sec / 3600).toFixed(1)}h`
 }
 
-function barLabelText(bar) {
+function barLabelText(bar, idx) {
   if (barRange.value === '7d') return bar.label
+  const last = activeBars.value.length - 1
+  if (idx === last) return '今日'
+  if (idx !== 0 && (idx + 1) % 5 !== 0) return ''
   const parts = String(bar.date || '').split('-')
   return parts[2] || bar.label
 }
@@ -1188,7 +1195,19 @@ onBeforeUnmount(() => {
   gap: 16px;
   align-content: start;
 }
-.wol-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wol-page .page-head-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+.wol-page .page-head-title {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+.wol-header-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 .wol-toolbar {
   display: flex;
   align-items: center;
@@ -1261,7 +1280,7 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
-.kpi-card :deep(.card-inner) { display: grid; gap: 5px; }
+.kpi-card :deep(.card-inner) { display: grid; gap: 5px; padding: 15px 18px; }
 .kpi-label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
 .kpi-val { font-size: 22px; font-weight: 700; font-family: var(--mono); color: var(--ink); letter-spacing: -0.02em; }
 .kpi-val.kpi-val-sm { font-size: 18px; }
@@ -1270,7 +1289,7 @@ onBeforeUnmount(() => {
 .kpi-sub { font-size: 11.5px; color: var(--muted); }
 
 /* Hero Panel */
-.hero-panel :deep(.card-inner) { display: grid; gap: 14px; }
+.hero-panel :deep(.card-inner) { display: grid; gap: 14px; padding: 18px 20px; }
 .hero-top {
   display: flex;
   align-items: flex-start;
@@ -1280,12 +1299,12 @@ onBeforeUnmount(() => {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
-.hero-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.hero-id { display: flex; align-items: center; gap: 12px; flex: 1 1 360px; min-width: 0; }
 .hero-title-col { min-width: 0; }
 .hero-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hero-title h2 { margin: 0; font-size: 16.5px; color: var(--ink); }
 .hero-specs { margin-top: 5px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
-.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; }
 
 .wol-icon-box {
   width: 42px;
@@ -1382,6 +1401,11 @@ onBeforeUnmount(() => {
   gap: 14px;
 }
 .split-grid > * { min-width: 0; }
+.split-card :deep(.card-inner) {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+}
 .sec-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .sec-head h3 { margin: 0; font-size: 14.5px; color: var(--ink); }
 .seg {
@@ -1443,7 +1467,7 @@ onBeforeUnmount(() => {
 .tl-dur { font-family: var(--mono); font-weight: 600; color: var(--brand-light); white-space: nowrap; }
 
 .notify-row {
-  margin-top: 12px;
+  margin-top: auto;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--strip-bg);
@@ -1455,30 +1479,8 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   color: var(--ink-secondary);
 }
+.split-card .notify-row { margin-top: 14px; }
 .notify-row.inline-check { margin-top: 4px; }
-.switch {
-  appearance: none;
-  width: 38px;
-  height: 22px;
-  border-radius: 99px;
-  background: rgba(148, 163, 184, 0.35);
-  position: relative;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.switch::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.2s;
-}
-.switch:checked { background: var(--brand); }
-.switch:checked::after { transform: translateX(16px); }
 
 /* Modals & Helpers */
 .wol-empty :deep(.card-inner) {
@@ -1550,7 +1552,7 @@ onBeforeUnmount(() => {
   .wol-header-actions .btn { flex: 1 1 calc(50% - 4px); min-height: 44px; justify-content: center; }
   .wol-toolbar .btn { min-height: 40px; }
   .kpi-grid { grid-template-columns: minmax(0, 1fr); }
-  .hero-actions { width: 100%; }
-  .hero-actions .btn { min-height: 42px; }
+  .hero-actions { width: 100%; gap: 6px; }
+  .hero-actions .btn { min-height: 38px; padding: 6px 10px; }
 }
 </style>

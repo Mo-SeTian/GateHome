@@ -257,6 +257,7 @@ func main() {
 	installFlag := flag.Bool("install", false, "注册当前用户开机自启（Windows 注册表 Run）")
 	uninstallFlag := flag.Bool("uninstall", false, "取消开机自启")
 	onceFlag := flag.Bool("once", false, "采集并上报一次后立即退出")
+	noTrayFlag := flag.Bool("no-tray", false, "不显示系统托盘图标，仅后台运行")
 	versionFlag := flag.Bool("version", false, "显示版本信息")
 	flag.Parse()
 
@@ -274,6 +275,7 @@ func main() {
 
 	cfg, cfgPath, err := resolveConfig(*configFlag, *serverFlag, *tokenFlag, *intervalFlag)
 	if err != nil {
+		showInfoMessageBox("GateHome 主机监控", err.Error(), true)
 		log.Fatal(err)
 	}
 
@@ -297,45 +299,71 @@ func main() {
 	}
 
 	if cfg.Server == "" || cfg.Token == "" {
+		msg := fmt.Sprintf("未找到有效的服务配置，请在程序同目录放入 agent.json：\n%s\n\n可在 GateHome「局域网主机 → Windows 小软件」弹窗中复制 agent.json 或一键安装命令。", cfgPath)
+		showInfoMessageBox("GateHome 主机监控", msg, true)
 		log.Fatalf("缺少 server 或 token 配置，请传入 -server 与 -token 或准备 %s", cfgPath)
 	}
 
 	collector := newHostCollector()
 	client := &http.Client{Timeout: 10 * time.Second}
 
-	reportOnce := func(ctx context.Context) int {
-		rep := collector.Collect(ctx)
-		if newInterval, err := sendReport(ctx, client, cfg, rep); err != nil {
-			log.Printf("上报状态失败: %v", err)
-			return 0
-		} else {
-			return newInterval
-		}
-	}
-
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	// Warm up baseline counters and send first report immediately.
-	if next := reportOnce(ctx); next >= 10 && next <= 300 {
-		cfg.IntervalSeconds = next
+	reportOnce := func(updateStatus func(statusLine, tooltip string)) int {
+		rep := collector.Collect(ctx)
+		newInterval, err := sendReport(ctx, client, cfg, rep)
+		if err != nil {
+			log.Printf("上报状态失败: %v", err)
+			if updateStatus != nil {
+				updateStatus("状态：连接失败（自动重试中）", "GateHome 主机监控 - 连接失败")
+			}
+			return 0
+		}
+		if updateStatus != nil {
+			nowStr := time.Now().Format("15:04:05")
+			updateStatus(
+				fmt.Sprintf("状态：已连接 · 上次 %s", nowStr),
+				fmt.Sprintf("GateHome 监控 - 在线 (CPU %.0f%% | 内存 %.0f%%)", rep.CPU.Usage, rep.RAM.Usage),
+			)
+		}
+		return newInterval
 	}
+
 	if *onceFlag {
+		_ = reportOnce(nil)
 		return
 	}
 
-	ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
-	defer ticker.Stop()
+	triggerCh := make(chan struct{}, 1)
+	worker := func(updateStatus func(statusLine, tooltip string)) {
+		if next := reportOnce(updateStatus); next >= 10 && next <= 300 {
+			cfg.IntervalSeconds = next
+		}
+		ticker := time.NewTicker(time.Duration(cfg.IntervalSeconds) * time.Second)
+		defer ticker.Stop()
 
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if next := reportOnce(ctx); next >= 10 && next <= 300 && next != cfg.IntervalSeconds {
-				cfg.IntervalSeconds = next
-				ticker.Reset(time.Duration(cfg.IntervalSeconds) * time.Second)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-triggerCh:
+				if next := reportOnce(updateStatus); next >= 10 && next <= 300 && next != cfg.IntervalSeconds {
+					cfg.IntervalSeconds = next
+					ticker.Reset(time.Duration(cfg.IntervalSeconds) * time.Second)
+				}
+			case <-ticker.C:
+				if next := reportOnce(updateStatus); next >= 10 && next <= 300 && next != cfg.IntervalSeconds {
+					cfg.IntervalSeconds = next
+					ticker.Reset(time.Duration(cfg.IntervalSeconds) * time.Second)
+				}
 			}
 		}
 	}
+
+	if *noTrayFlag {
+		worker(nil)
+		return
+	}
+	runWithTray(ctx, cancel, cfgPath, triggerCh, worker)
 }

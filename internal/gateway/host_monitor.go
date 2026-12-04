@@ -1071,12 +1071,11 @@ func (a *Admin) agentTokenInstallScript(w http.ResponseWriter, r *http.Request) 
 	_, _ = w.Write([]byte(script))
 }
 
+var windowsAgentReleaseBase = "https://github.com/Mo-SeTian/GateHome/releases"
+
 func (a *Admin) findWindowsAgentBinaryPath() (string, bool) {
 	const binName = "gatehome-agent-windows-amd64.exe"
 	candidates := []string{}
-	if a.store != nil {
-		candidates = append(candidates, a.store.paths.file(binName))
-	}
 	if exe, err := os.Executable(); err == nil {
 		exeDir := filepath.Dir(exe)
 		candidates = append(candidates,
@@ -1088,6 +1087,9 @@ func (a *Admin) findWindowsAgentBinaryPath() (string, bool) {
 		filepath.Join("dist", binName),
 		binName,
 	)
+	if a.store != nil {
+		candidates = append(candidates, a.store.paths.file(binName))
+	}
 	for _, p := range candidates {
 		if info, err := os.Stat(p); err == nil && !info.IsDir() {
 			return p, true
@@ -1096,10 +1098,92 @@ func (a *Admin) findWindowsAgentBinaryPath() (string, bool) {
 	return "", false
 }
 
+func (a *Admin) fetchWindowsAgentURL(ctx context.Context, client *http.Client, targetURL string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "GateHome/"+Version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	const maxAgentBytes = 32 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAgentBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxAgentBytes {
+		return nil, fmt.Errorf("Agent 文件体积超过限制")
+	}
+	if len(raw) < 2 || raw[0] != 'M' || raw[1] != 'Z' {
+		return nil, fmt.Errorf("下载内容不是有效的 Windows 可执行文件")
+	}
+	return raw, nil
+}
+
+func (a *Admin) ensureWindowsAgentBinary(ctx context.Context) (string, error) {
+	if p, ok := a.findWindowsAgentBinaryPath(); ok {
+		return p, nil
+	}
+	a.agentDownloadMu.Lock()
+	defer a.agentDownloadMu.Unlock()
+	if p, ok := a.findWindowsAgentBinaryPath(); ok {
+		return p, nil
+	}
+	if a.store == nil {
+		return "", fmt.Errorf("存储未初始化，无法缓存 Windows Agent")
+	}
+	const binName = "gatehome-agent-windows-amd64.exe"
+	base := strings.TrimRight(windowsAgentReleaseBase, "/")
+	candidates := []string{}
+	if Version != "" && Version != "dev" {
+		verTag := strings.TrimPrefix(Version, "v")
+		candidates = append(candidates, fmt.Sprintf("%s/download/v%s/%s", base, verTag, binName))
+	}
+	candidates = append(candidates, fmt.Sprintf("%s/latest/download/%s", base, binName))
+
+	var client *http.Client
+	if strings.HasPrefix(base, "http://127.0.0.1") || strings.HasPrefix(base, "http://localhost") {
+		client = &http.Client{Timeout: 30 * time.Second}
+	} else {
+		client = onlineUpdateClient(a.store.Snapshot())
+		client.Timeout = 2 * time.Minute
+	}
+
+	dlCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	var lastErr error
+	for _, targetURL := range candidates {
+		raw, err := a.fetchWindowsAgentURL(dlCtx, client, targetURL)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		dest := a.store.paths.file(binName)
+		if err := atomicWrite(dest, raw); err != nil {
+			return "", err
+		}
+		if a.logs != nil {
+			a.logs.Add(LogEntry{Category: "admin", Action: "缓存 Windows Agent", Target: binName, OK: true, Message: "已自动拉取并缓存 " + targetURL})
+		}
+		return dest, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("未找到可用下载地址")
+	}
+	return "", lastErr
+}
+
 func (a *Admin) serveAgentBinary(w http.ResponseWriter, r *http.Request) {
-	binPath, ok := a.findWindowsAgentBinaryPath()
-	if !ok {
-		apiError(w, 404, "当前服务端未携带 Windows Agent 二进制文件，请先执行 make agent-windows 构建 dist/gatehome-agent-windows-amd64.exe")
+	binPath, err := a.ensureWindowsAgentBinary(r.Context())
+	if err != nil {
+		apiError(w, 404, "当前服务端未携带 Windows Agent，且从发布源自动拉取失败："+err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

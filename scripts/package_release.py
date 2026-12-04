@@ -123,4 +123,11 @@ for arch in ("amd64", "arm64"):
         asset.with_suffix(".pending").replace(asset)
     assets.append(asset)
     print("Linux install archive:", asset.relative_to(ROOT))
+win_agent = ROOT / "dist" / "gatehome-agent-windows-amd64.exe"
+if not win_agent.is_file():
+    raise SystemExit("Run make agent-windows before packaging")
+win_asset = updates / "gatehome-agent-windows-amd64.exe"
+shutil.copy2(win_agent, win_asset)
+assets.append(win_asset)
+print("Windows agent binary:", win_asset.relative_to(ROOT))
 (updates / "gatehome-SHA256SUMS").write_text("".join(hashlib.sha256(asset.read_bytes()).hexdigest() + "  " + asset.name + "\n" for asset in assets))

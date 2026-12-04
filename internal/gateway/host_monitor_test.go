@@ -182,3 +182,45 @@ func TestAgentHTTPReportTokenRotateAndInstallScript(t *testing.T) {
 		t.Fatalf("expected rotated token to work, got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAgentBinaryAutoFetchAndCache(t *testing.T) {
+	a, h := testAdmin(t)
+	cookie := loginForTest(t, h)
+
+	fakePE := []byte("MZ\x90\x00FAKE_WINDOWS_AGENT_BINARY")
+	var hits int
+	relSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if !strings.HasSuffix(r.URL.Path, "/gatehome-agent-windows-amd64.exe") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(fakePE)
+	}))
+	defer relSrv.Close()
+
+	prevBase := windowsAgentReleaseBase
+	windowsAgentReleaseBase = relSrv.URL
+	defer func() { windowsAgentReleaseBase = prevBase }()
+
+	// First request downloads from release server and caches locally in store data dir
+	dlResp := adminRequest(h, "GET", "/api/wol/agent/download", nil, cookie, "")
+	if dlResp.Code != 200 || dlResp.Body.String() != string(fakePE) {
+		t.Fatalf("expected auto-fetched binary, got %d %q", dlResp.Code, dlResp.Body.String())
+	}
+	if hits != 1 {
+		t.Fatalf("expected 1 remote download hit, got %d", hits)
+	}
+
+	// Second request serves from local cache without hitting remote again
+	dlResp2 := adminRequest(h, "GET", "/api/wol/agent/download", nil, cookie, "")
+	if dlResp2.Code != 200 || dlResp2.Body.String() != string(fakePE) {
+		t.Fatalf("expected cached binary on second download, got %d", dlResp2.Code)
+	}
+	if hits != 1 {
+		t.Fatalf("expected cache hit with no extra remote fetches, got %d", hits)
+	}
+	if p, ok := a.findWindowsAgentBinaryPath(); !ok || p == "" {
+		t.Fatal("expected cached binary path in store")
+	}
+}

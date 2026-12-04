@@ -91,6 +91,7 @@ jobs:
           path: |
             更新版本/gatehome-linux-amd64.tar.gz
             更新版本/gatehome-linux-arm64.tar.gz
+            更新版本/gatehome-agent-windows-amd64.exe
             更新版本/gatehome-SHA256SUMS
             更新版本/gatehouse-${{ needs.version.outputs.version }}-update.zip
           if-no-files-found: error
@@ -127,6 +128,7 @@ jobs:
           assets=(
             更新版本/gatehome-linux-amd64.tar.gz
             更新版本/gatehome-linux-arm64.tar.gz
+            更新版本/gatehome-agent-windows-amd64.exe
             更新版本/gatehome-SHA256SUMS
             "更新版本/gatehouse-$RELEASE_VERSION-update.zip"
           )

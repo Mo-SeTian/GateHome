@@ -53,6 +53,7 @@ type Admin struct {
 	health                serviceHealthCache
 	icons                 iconLibrary
 	hostMonitor           *hostMonitorStore
+	agentDownloadMu       sync.Mutex
 	incidentCooldown      map[string]time.Time
 	ddnsFailCounts        map[string]int
 }

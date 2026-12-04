@@ -95,6 +95,16 @@ func installAutoStart(configPath string) error {
 	return key.SetStringValue(runRegistryName, cmd)
 }
 
+func isAutoStartEnabled() bool {
+	key, err := registry.OpenKey(registry.CURRENT_USER, runRegistryPath, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer key.Close()
+	val, _, err := key.GetStringValue(runRegistryName)
+	return err == nil && strings.TrimSpace(val) != ""
+}
+
 func uninstallAutoStart() error {
 	key, err := registry.OpenKey(registry.CURRENT_USER, runRegistryPath, registry.SET_VALUE)
 	if err != nil {

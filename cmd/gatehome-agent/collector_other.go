@@ -22,6 +22,10 @@ func installAutoStart(_ string) error {
 	return errors.New("当前非 Windows 系统，仅在 Windows 下支持写入开机自启注册表")
 }
 
+func isAutoStartEnabled() bool {
+	return false
+}
+
 func uninstallAutoStart() error {
 	return errors.New("当前非 Windows 系统，仅在 Windows 下支持管理开机自启注册表")
 }
