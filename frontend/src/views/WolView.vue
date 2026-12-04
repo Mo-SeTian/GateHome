@@ -342,39 +342,81 @@
         </div>
       </SpotlightCard>
 
-      <!-- Bottom Split: Online Duration Bar Chart + Power Sessions Timeline -->
+      <!-- Bottom Split: Year/Month Bar Chart + Power Sessions Timeline -->
       <section class="split-grid">
         <SpotlightCard class="split-card">
           <div class="sec-head">
-            <h3>每日在线时长与开机次数</h3>
-            <div class="seg" role="group" aria-label="统计天数范围">
-              <button type="button" :class="{ active: barRange === '7d' }" @click="barRange = '7d'">近 7 天</button>
-              <button type="button" :class="{ active: barRange === '30d' }" @click="barRange = '30d'">近 30 天</button>
+            <div class="sec-title-wrap">
+              <h3>在线时长与开机次数</h3>
+              <span class="sum-pill mono">{{ monthSummary.label }} {{ formatHoursTotal(monthSummary.totalSec) }} · {{ monthSummary.totalBoots }}次</span>
+            </div>
+            <div class="ym-bar" role="group" aria-label="选择统计年月">
+              <button type="button" class="ym-btn" aria-label="上个月" @click="prevMonth">‹</button>
+              <select v-model.number="selectedYear" class="ym-select" aria-label="选择年份">
+                <option v-for="y in yearOptions" :key="y" :value="y">{{ y }}年</option>
+              </select>
+              <select v-model.number="selectedMonth" class="ym-select" aria-label="选择月份">
+                <option v-for="m in 12" :key="m" :value="m">{{ m }}月</option>
+              </select>
+              <button type="button" class="ym-btn" aria-label="下个月" :disabled="isCurrentMonth" @click="nextMonth">›</button>
+              <button type="button" class="ym-btn ym-today" @click="goCurrentMonth">本月</button>
             </div>
           </div>
-          <div class="bar-chart" :class="{ compact: barRange === '30d' }">
-            <div
-              v-for="(bar, idx) in activeBars"
-              :key="bar.date"
-              class="bar-col"
-              :title="`${bar.date} · 在线 ${formatDuration(bar.online_seconds)} · 开机 ${bar.boot_count} 次`"
-            >
-              <span v-if="barRange === '7d'" class="bar-val">{{ barValueLabel(bar) }}</span>
-              <div class="bar-track">
-                <div class="bar-pill" :style="{ height: barHeightPct(bar) }"></div>
-              </div>
-              <span class="bar-lbl">{{ barLabelText(bar, idx) }}</span>
+
+          <div class="bar-chart-box compact">
+            <div class="bar-yaxis mono" aria-hidden="true">
+              <span v-for="tick in barYTicks" :key="tick">{{ tick }}</span>
             </div>
+            <div class="bar-plot">
+              <div class="bar-gridlines" aria-hidden="true">
+                <span></span>
+                <span></span>
+                <span></span>
+              </div>
+              <div class="bar-chart compact" role="group" aria-label="按日在线时长柱状图">
+                <button
+                  v-for="(bar, idx) in monthBars"
+                  :key="bar.date"
+                  type="button"
+                  class="bar-col"
+                  :class="{ sel: inspectedDayBar?.date === bar.date, 'user-sel': selectedDate === bar.date }"
+                  :title="`${bar.date} · 在线 ${formatDuration(bar.online_seconds)} · 开机 ${bar.boot_count} 次（点击查看当日记录）`"
+                  :aria-pressed="selectedDate === bar.date"
+                  @click="selectChartDay(bar)"
+                >
+                  <span class="bar-track">
+                    <span class="bar-pill" :style="{ height: barHeightPct(bar) }"></span>
+                  </span>
+                  <span class="bar-lbl">{{ barLabelText(bar, idx) }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="inspectedDayBar" class="sel-summary">
+            <span class="mono">
+              {{ inspectedDayBar.date }}{{ inspectedDayBar.isToday ? '（今日）' : '' }}
+              <span v-if="selectedDate === inspectedDayBar.date" class="sel-hint">· 已筛选右侧记录</span>
+            </span>
+            <span class="mono">
+              在线 <strong>{{ formatDuration(inspectedDayBar.online_seconds) }}</strong> · 开机 <strong>{{ inspectedDayBar.boot_count }}</strong> 次
+            </span>
           </div>
         </SpotlightCard>
 
         <SpotlightCard class="split-card">
           <div class="sec-head">
             <h3>开关机记录</h3>
-            <span class="badge badge-neutral">最近 {{ activeTele.sessions?.length || 0 }} 次</span>
+            <div class="sess-badges">
+              <template v-if="selectedDate">
+                <span class="badge badge-brand mono">{{ selectedDate.slice(5) }} 当日 ({{ displayedSessions.length }})</span>
+                <button type="button" class="ym-btn ym-clear" @click="selectedDate = ''">查看全部</button>
+              </template>
+              <span v-else class="badge badge-neutral">最近 {{ activeTele.sessions?.length || 0 }} 次</span>
+            </div>
           </div>
-          <div v-if="activeTele.sessions?.length" class="timeline">
-            <div v-for="(sess, idx) in activeTele.sessions.slice(0, 8)" :key="sess.started_at + idx" class="tl-row">
+          <div v-if="displayedSessions.length" class="timeline">
+            <div v-for="(sess, idx) in displayedSessions" :key="sess.started_at + idx" class="tl-row">
               <span class="tl-dot" :class="{ on: sess.running }" aria-hidden="true"></span>
               <div class="tl-main">
                 <div class="tl-time">
@@ -385,7 +427,12 @@
               <span class="tl-dur">{{ formatDuration(sess.duration_sec) }}</span>
             </div>
           </div>
-          <p v-else class="form-note">暂无开关机历史记录，主机上线后会自动生成时间线。</p>
+          <div v-else class="empty-sessions">
+            <p class="form-note">
+              {{ selectedDate ? `${selectedDate} 暂无开关机记录。` : '暂无开关机历史记录，主机上线后会自动生成时间线。' }}
+            </p>
+            <button v-if="selectedDate" type="button" class="ym-btn" @click="selectedDate = ''">显示最近记录</button>
+          </div>
 
           <label class="notify-row toggle-row">
             <span>开机 / 关机离线时推送告警通知</span>
@@ -650,7 +697,10 @@ const statusFilter = ref('all')
 const refreshing = ref(false)
 const lastUpdatedAt = ref('')
 const activeHostId = ref('')
-const barRange = ref('7d')
+const nowRef = new Date()
+const selectedYear = ref(nowRef.getFullYear())
+const selectedMonth = ref(nowRef.getMonth() + 1)
+const selectedDate = ref('')
 const togglingNotify = ref(false)
 
 const seriesVisible = reactive({ cpu: true, gpu: true, ram: true })
@@ -757,6 +807,10 @@ const activeDevice = computed(() => {
 const activeTele = computed(() => (activeDevice.value ? hostTele(activeDevice.value.id) : {}))
 const activeState = computed(() => (activeDevice.value ? deviceState(activeDevice.value) : 'unknown'))
 
+watch(activeHostId, () => {
+  selectedDate.value = ''
+})
+
 const agentDevice = computed(() => devices.value.find(d => d.id === agentDeviceId.value) || null)
 
 const powershellOneLiner = computed(() => {
@@ -775,19 +829,151 @@ const agentJsonPreview = computed(() => {
   }, null, 2)
 })
 
-const activeBars = computed(() => {
-  const t = activeTele.value
-  return barRange.value === '30d' ? (t.bars_30d || []) : (t.bars_7d || [])
+function toLocalDateKey(input) {
+  const d = input instanceof Date ? input : new Date(input)
+  if (Number.isNaN(d.getTime())) return ''
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+const isCurrentMonth = computed(() => {
+  const n = new Date()
+  return selectedYear.value === n.getFullYear() && selectedMonth.value === n.getMonth() + 1
 })
 
-const maxBarHours = computed(() => {
-  let m = 0.5
-  for (const b of activeBars.value) {
-    const h = Number(b.online_seconds || 0) / 3600
-    if (h > m) m = h
+const yearOptions = computed(() => {
+  const curY = new Date().getFullYear()
+  const set = new Set([curY - 2, curY - 1, curY, selectedYear.value])
+  const daily = activeTele.value?.daily || {}
+  for (const k of Object.keys(daily)) {
+    const y = Number(k.slice(0, 4))
+    if (y >= 2020 && y <= curY + 1) set.add(y)
   }
-  return m
+  return Array.from(set).sort((a, b) => a - b)
 })
+
+const monthBars = computed(() => {
+  const t = activeTele.value
+  const dailyMap = { ...(t.daily || {}) }
+  for (const b of t.bars_30d || []) {
+    if (b?.date && !dailyMap[b.date]) {
+      dailyMap[b.date] = { date: b.date, online_seconds: b.online_seconds || 0, boot_count: b.boot_count || 0 }
+    }
+  }
+  const y = selectedYear.value
+  const m = selectedMonth.value
+  const days = new Date(y, m, 0).getDate()
+  const todayKey = toLocalDateKey(new Date())
+  const out = []
+  for (let d = 1; d <= days; d++) {
+    const dateKey = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    const stat = dailyMap[dateKey]
+    out.push({
+      day: d,
+      date: dateKey,
+      label: String(d).padStart(2, '0'),
+      online_seconds: Number(stat?.online_seconds || 0),
+      boot_count: Number(stat?.boot_count || 0),
+      isToday: dateKey === todayKey
+    })
+  }
+  return out
+})
+
+const monthSummary = computed(() => {
+  let totalSec = 0
+  let totalBoots = 0
+  for (const b of monthBars.value) {
+    totalSec += b.online_seconds
+    totalBoots += b.boot_count
+  }
+  const label = isCurrentMonth.value
+    ? '本月'
+    : `${selectedYear.value}-${String(selectedMonth.value).padStart(2, '0')}`
+  return { totalSec, totalBoots, label }
+})
+
+const inspectedDayBar = computed(() => {
+  const list = monthBars.value
+  if (!list.length) return null
+  if (selectedDate.value) {
+    const found = list.find(b => b.date === selectedDate.value)
+    if (found) return found
+  }
+  const today = list.find(b => b.isToday)
+  if (today) return today
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].online_seconds > 0 || list[i].boot_count > 0) return list[i]
+  }
+  return list[0]
+})
+
+const displayedSessions = computed(() => {
+  const list = activeTele.value?.sessions || []
+  if (!selectedDate.value) return list.slice(0, 8)
+  const todayKey = toLocalDateKey(new Date())
+  return list.filter(s => {
+    const startDay = toLocalDateKey(s.started_at)
+    const endDay = s.ended_at ? toLocalDateKey(s.ended_at) : (s.running ? todayKey : '')
+    return startDay === selectedDate.value || endDay === selectedDate.value
+  })
+})
+
+const barScaleMax = computed(() => {
+  let maxHours = 0
+  for (const b of monthBars.value) {
+    const h = Number(b.online_seconds || 0) / 3600
+    if (h > maxHours) maxHours = h
+  }
+  if (maxHours <= 1) return 1
+  if (maxHours <= 2) return 2
+  if (maxHours <= 4) return 4
+  if (maxHours <= 8) return 8
+  if (maxHours <= 12) return 12
+  return 24
+})
+
+const barYTicks = computed(() => {
+  const max = barScaleMax.value
+  const mid = max / 2
+  const fmt = v => (Number.isInteger(v) ? `${v}h` : `${v.toFixed(1)}h`)
+  return [fmt(max), fmt(mid), '0h']
+})
+
+function prevMonth() {
+  selectedDate.value = ''
+  if (selectedMonth.value <= 1) {
+    selectedYear.value -= 1
+    selectedMonth.value = 12
+  } else {
+    selectedMonth.value -= 1
+  }
+}
+
+function nextMonth() {
+  if (isCurrentMonth.value) return
+  selectedDate.value = ''
+  if (selectedMonth.value >= 12) {
+    selectedYear.value += 1
+    selectedMonth.value = 1
+  } else {
+    selectedMonth.value += 1
+  }
+}
+
+function goCurrentMonth() {
+  const n = new Date()
+  selectedYear.value = n.getFullYear()
+  selectedMonth.value = n.getMonth() + 1
+  selectedDate.value = ''
+}
+
+function selectChartDay(bar) {
+  if (!bar?.date) return
+  selectedDate.value = selectedDate.value === bar.date ? '' : bar.date
+}
 
 function linkedURL(device) {
   if (!device.route_id || !gatewayConfig.value) return ''
@@ -933,24 +1119,17 @@ function sparkPoints(samples, key) {
 function barHeightPct(bar) {
   const hours = (Number(bar.online_seconds) || 0) / 3600
   if (hours <= 0) return '3%'
-  const pct = Math.max(6, Math.min(100, (hours / maxBarHours.value) * 100))
+  const pct = Math.max(4, Math.min(100, (hours / barScaleMax.value) * 100))
   return `${pct.toFixed(1)}%`
 }
 
-function barValueLabel(bar) {
-  const sec = Number(bar.online_seconds) || 0
-  if (sec <= 0) return '0'
-  if (sec < 360) return `${Math.max(1, Math.round(sec / 60))}m`
-  return `${(sec / 3600).toFixed(1)}h`
-}
-
 function barLabelText(bar, idx) {
-  if (barRange.value === '7d') return bar.label
-  const last = activeBars.value.length - 1
-  if (idx === last) return '今日'
-  if (idx !== 0 && (idx + 1) % 5 !== 0) return ''
-  const parts = String(bar.date || '').split('-')
-  return parts[2] || bar.label
+  const d = Number(bar.day || (idx + 1))
+  const total = monthBars.value.length
+  if (d === 1 || d === total || (d % 5 === 0 && total - d >= 2)) {
+    return String(d).padStart(2, '0')
+  }
+  return ''
 }
 
 async function loadDevices() {
@@ -1406,47 +1585,141 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
 }
-.sec-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .sec-head h3 { margin: 0; font-size: 14.5px; color: var(--ink); }
-.seg {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 9px;
+.sec-title-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sum-pill {
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
   background: var(--strip-bg);
   border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
 }
-.seg button {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 4px 10px;
-  border-radius: 6px;
+.ym-bar, .sess-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.ym-btn, .wol-page .ym-select {
+  width: auto !important;
+  min-width: 0 !important;
+  min-height: 28px !important;
+  height: 28px !important;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--strip-bg);
+  color: var(--ink);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  flex: 0 0 auto;
 }
-.seg button.active { background: var(--brand); color: #fff; }
+.ym-btn { padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; }
+.ym-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.wol-page .ym-select { padding: 0 24px 0 8px !important; line-height: 26px !important; font-family: var(--mono); }
+.ym-today { color: var(--brand-light); background: rgba(99, 102, 241, 0.12); border-color: rgba(99, 102, 241, 0.35); }
+.ym-clear { height: 24px; font-size: 11px; padding: 0 8px; }
 
-.bar-chart {
-  display: flex;
-  align-items: flex-end;
+.bar-chart-box {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
   gap: 6px;
-  height: 184px;
+  height: 164px;
   max-width: 100%;
-  overflow-x: auto;
-  padding: 14px 8px 6px;
+  padding: 10px 8px 6px;
   border-radius: var(--radius-sm);
   background: var(--strip-bg);
   border: 1px solid var(--line);
 }
-.bar-chart.compact { gap: 2px; }
-.bar-col { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
-.bar-track { width: 100%; max-width: 24px; flex: 1; display: flex; align-items: flex-end; }
-.bar-pill { width: 100%; border-radius: 5px 5px 2px 2px; background: var(--brand-gradient); transition: height 0.25s ease; }
-.bar-val { font-size: 10px; font-family: var(--mono); color: var(--ink-secondary); white-space: nowrap; }
-.bar-lbl { font-size: 10px; font-family: var(--mono); color: var(--muted); white-space: nowrap; }
-.bar-chart.compact .bar-lbl { font-size: 9px; }
+.bar-yaxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 0 18px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+  user-select: none;
+}
+.bar-yaxis span:first-child { transform: translateY(-2px); }
+.bar-yaxis span:last-child { transform: translateY(3px); }
+.bar-plot {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.bar-gridlines {
+  position: absolute;
+  inset: 0;
+  padding: 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.bar-gridlines span {
+  display: block;
+  width: 100%;
+  border-top: 1px dashed var(--line);
+}
+.bar-chart {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 100%;
+  min-width: 100%;
+  padding: 0 4px;
+}
+.bar-col {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.bar-track { width: 100%; max-width: 16px; flex: 1; display: flex; align-items: flex-end; justify-content: center; }
+.bar-pill {
+  display: block;
+  width: 100%;
+  border-radius: 4px 4px 1.5px 1.5px;
+  background: var(--brand-gradient);
+  opacity: 0.72;
+  transition: height 0.2s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+.bar-col:hover .bar-pill { opacity: 0.95; }
+.bar-col.sel .bar-pill, .bar-col.user-sel .bar-pill {
+  opacity: 1;
+  box-shadow: 0 0 0 1.5px rgba(99, 102, 241, 0.65);
+}
+.bar-col.user-sel .bar-lbl { color: var(--brand-light); font-weight: 700; }
+.bar-lbl { font-size: 9px; font-family: var(--mono); color: var(--muted); white-space: nowrap; height: 14px; line-height: 14px; flex-shrink: 0; }
+.sel-summary {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sel-hint { color: var(--brand-light); }
+.empty-sessions { display: grid; gap: 8px; justify-items: start; margin-bottom: 10px; }
 
 .timeline { display: grid; gap: 8px; }
 .tl-row {

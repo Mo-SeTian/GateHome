@@ -67,6 +67,7 @@ type netStats struct {
 }
 
 type agentReport struct {
+	Event         string      `json:"event,omitempty"`
 	Hostname      string      `json:"hostname,omitempty"`
 	OS            string      `json:"os,omitempty"`
 	AgentVersion  string      `json:"agent_version,omitempty"`
@@ -330,6 +331,16 @@ func main() {
 		return newInterval
 	}
 
+	sendOffline := func() {
+		offCtx, offCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer offCancel()
+		offClient := &http.Client{Timeout: 1500 * time.Millisecond}
+		_, _ = sendReport(offCtx, offClient, cfg, agentReport{
+			Event:        "offline",
+			AgentVersion: version,
+		})
+	}
+
 	if *onceFlag {
 		_ = reportOnce(nil)
 		return
@@ -365,5 +376,5 @@ func main() {
 		worker(nil)
 		return
 	}
-	runWithTray(ctx, cancel, cfgPath, triggerCh, worker)
+	runWithTray(ctx, cancel, cfgPath, triggerCh, sendOffline, worker)
 }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -321,10 +322,11 @@ func (c *hostCollector) ensureStaticInfo(ctx context.Context) staticHWInfo {
 
 	psCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	psCmd := `$os=(Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption; $cpu=Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1; $ram=Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object -First 1; $gpu=(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object {$_.Name -notmatch 'Microsoft Basic'} | Select-Object -First 1).Name; @{os=$os;cpu=$cpu.Name;cores=$cpu.NumberOfCores;threads=$cpu.NumberOfLogicalProcessors;mhz=$cpu.MaxClockSpeed;ram_speed=$ram.ConfiguredClockSpeed;gpu=$gpu} | ConvertTo-Json -Compress`
+	psCmd := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; $os=(Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption; $cpu=Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1; $ram=Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue | Select-Object -First 1; $gpu=(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object {$_.Name -notmatch 'Microsoft Basic'} | Select-Object -First 1).Name; @{os=$os;cpu=$cpu.Name;cores=$cpu.NumberOfCores;threads=$cpu.NumberOfLogicalProcessors;mhz=$cpu.MaxClockSpeed;ram_speed=$ram.ConfiguredClockSpeed;gpu=$gpu} | ConvertTo-Json -Compress`
 	cmd := exec.CommandContext(psCtx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psCmd)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if raw, err := cmd.Output(); err == nil {
+		raw = bytes.TrimPrefix(bytes.TrimSpace(raw), []byte("\xef\xbb\xbf"))
 		var parsed struct {
 			OS       string `json:"os"`
 			CPU      string `json:"cpu"`

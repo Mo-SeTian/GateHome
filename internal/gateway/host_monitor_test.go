@@ -73,6 +73,10 @@ func TestHostMonitorStoreTransitionsAndPersistence(t *testing.T) {
 	if len(v.Bars7d) != 7 || len(v.Bars30d) != 30 || len(v.Samples) != 3 {
 		t.Fatalf("unexpected chart lengths: 7d=%d 30d=%d samples=%d", len(v.Bars7d), len(v.Bars30d), len(v.Samples))
 	}
+	todayKey := t3.Add(5*time.Second).Local().Format("2006-01-02")
+	if ds, ok := v.Daily[todayKey]; !ok || ds.BootCount != 2 || ds.OnlineSeconds < 45 {
+		t.Fatalf("expected daily history for %s in view.Daily, got %+v", todayKey, v.Daily)
+	}
 
 	// Timeout transitions host offline
 	tTimeout := t3.Add(3 * time.Minute)
@@ -222,5 +226,120 @@ func TestAgentBinaryAutoFetchAndCache(t *testing.T) {
 	}
 	if p, ok := a.findWindowsAgentBinaryPath(); !ok || p == "" {
 		t.Fatal("expected cached binary path in store")
+	}
+}
+
+func TestHostMonitorFastStartupAndGracefulOffline(t *testing.T) {
+	a, h := testAdmin(t)
+	cookie := loginForTest(t, h)
+
+	createResp := adminRequest(h, "POST", "/api/wol/devices", map[string]any{
+		"name":            "书房主机",
+		"icon":            "desktop",
+		"mac":             "AA:BB:CC:DD:EE:77",
+		"monitor_mode":    "agent",
+		"report_interval": 30,
+		"notify_power":    true,
+	}, cookie, "")
+	if createResp.Code != 200 {
+		t.Fatalf("create failed: %d %s", createResp.Code, createResp.Body.String())
+	}
+	var created struct {
+		Device WOLDevice `json:"device"`
+	}
+	if err := json.Unmarshal(createResp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	dev := created.Device
+
+	baseBoot := time.Date(2026, 12, 4, 12, 21, 0, 0, time.UTC) // 20:21 UTC+8
+	tOffline := baseBoot.Add(2*time.Hour + 51*time.Minute)       // 23:12 UTC+8 (171 min = 10260s)
+	tResume := tOffline.Add(2 * time.Minute)                     // 23:14 UTC+8 (uptime 10380s)
+	tTick := tResume.Add(30 * time.Second)                       // 23:14:30 UTC+8 (uptime 10410s)
+
+	// Session 1 starts at baseBoot
+	rep1 := HostAgentReport{
+		Hostname:      "DESKTOP-WIN",
+		OS:            "Windows 11 专业版",
+		BootTime:      baseBoot.Format(time.RFC3339),
+		UptimeSeconds: 60,
+		CPU:           HostCPUStats{Usage: 12},
+		RAM:           HostRAMStats{UsedGB: 8, TotalGB: 32, Usage: 25},
+	}
+	if changed, online := a.hostMonitor.RecordAgentReport(dev, rep1, baseBoot.Add(time.Minute)); !changed || !online {
+		t.Fatalf("expected initial online transition, got changed=%v online=%v", changed, online)
+	}
+
+	// Steady heartbeat just before shutdown
+	repBeforeOff := rep1
+	repBeforeOff.UptimeSeconds = int64(tOffline.Sub(baseBoot).Seconds())
+	a.hostMonitor.RecordAgentReport(dev, repBeforeOff, tOffline)
+
+	// Graceful offline event via HTTP endpoint transitions host offline immediately
+	offBody, _ := json.Marshal(HostAgentReport{Event: "offline", AgentVersion: "v1.2.1-beta.19"})
+	offReq := httptest.NewRequest(http.MethodPost, "/api/agent/report", bytes.NewReader(offBody))
+	offReq.Header.Set("Content-Type", "application/json")
+	offReq.Header.Set("Authorization", "Bearer "+dev.AgentToken)
+	offRec := httptest.NewRecorder()
+	h.ServeHTTP(offRec, offReq)
+	if offRec.Code != 200 {
+		t.Fatalf("expected 200 on offline event, got %d %s", offRec.Code, offRec.Body.String())
+	}
+
+	// Verify closed session via direct RecordAgentOffline on a controlled timestamp as well
+	viewsOff, _ := a.hostMonitor.BuildTelemetry([]WOLDevice{dev}, time.Now().UTC())
+	if viewsOff[dev.ID].Online || viewsOff[dev.ID].State != "offline" {
+		t.Fatalf("expected host offline after offline event, got %+v", viewsOff[dev.ID])
+	}
+
+	// Test deterministic timeline for Fast Startup resume on a fresh record
+	dev2 := dev
+	dev2.ID = "win-fast-startup"
+	for ts := baseBoot.Add(time.Minute); !ts.After(tOffline); ts = ts.Add(time.Minute) {
+		rep := rep1
+		rep.UptimeSeconds = int64(ts.Sub(baseBoot).Seconds())
+		a.hostMonitor.RecordAgentReport(dev2, rep, ts)
+	}
+	if offChanged := a.hostMonitor.RecordAgentOffline(dev2, tOffline); !offChanged {
+		t.Fatalf("expected RecordAgentOffline to report change")
+	}
+
+	// PC wakes up via Windows Fast Startup at 23:14 still reporting old GetTickCount64 BootTime (20:21)
+	repResume := rep1
+	repResume.UptimeSeconds = int64(tResume.Sub(baseBoot).Seconds()) // 10380s (2h 53m)
+	changed, becameOnline := a.hostMonitor.RecordAgentReport(dev2, repResume, tResume)
+	if !changed || !becameOnline {
+		t.Fatalf("expected wake transition online, got changed=%v becameOnline=%v", changed, becameOnline)
+	}
+
+	viewsResume, _ := a.hostMonitor.BuildTelemetry([]WOLDevice{dev2}, tTick)
+	v := viewsResume[dev2.ID]
+	if v.BootTime != tResume.Format(time.RFC3339) {
+		t.Fatalf("expected BootTime=%s (session start), got %s", tResume.Format(time.RFC3339), v.BootTime)
+	}
+	if v.UptimeSeconds != 30 {
+		t.Fatalf("expected UptimeSeconds=30 (since resume), got %d", v.UptimeSeconds)
+	}
+	if len(v.Sessions) != 2 {
+		t.Fatalf("expected 2 sessions, got %d: %+v", len(v.Sessions), v.Sessions)
+	}
+	if !v.Sessions[0].Running || !v.Sessions[0].StartedAt.Equal(tResume) || v.Sessions[0].DurationSec != 30 {
+		t.Fatalf("expected session[0] started at %s with duration 30s, got %+v", tResume, v.Sessions[0])
+	}
+	if v.Sessions[1].Running || !v.Sessions[1].EndedAt.Equal(tOffline) {
+		t.Fatalf("expected closed session[1] ended at %s, got %+v", tOffline, v.Sessions[1])
+	}
+
+	// Next heartbeat at 23:14:30 with same stale Fast Startup BootTime must NOT create a 3rd session or jump uptime to 10410s
+	repTick := rep1
+	repTick.UptimeSeconds = int64(tTick.Sub(baseBoot).Seconds()) // 10410s
+	changedTick, _ := a.hostMonitor.RecordAgentReport(dev2, repTick, tTick)
+	if changedTick {
+		t.Fatalf("did not expect power transition on next Fast Startup heartbeat")
+	}
+	viewsTick, _ := a.hostMonitor.BuildTelemetry([]WOLDevice{dev2}, tTick)
+	vt := viewsTick[dev2.ID]
+	if len(vt.Sessions) != 2 || vt.UptimeSeconds != 30 || vt.Sessions[0].DurationSec != 30 {
+		t.Fatalf("expected steady session after heartbeat, got sessions=%d uptime=%d dur=%d", len(vt.Sessions), vt.UptimeSeconds, vt.Sessions[0].DurationSec)
 	}
 }

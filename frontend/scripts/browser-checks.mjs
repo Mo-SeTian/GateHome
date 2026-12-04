@@ -2725,8 +2725,12 @@ try {
   await heroPanel.getByRole('heading', { name: '测试工作站 Pro' }).waitFor()
   await heroPanel.getByRole('button', { name: '一键唤醒', exact: true }).click()
 
-  // Verify 7d/30d switch and 390px/320px responsive layout with hardware cards visible
-  await wolPage.getByRole('button', { name: '近 30 天', exact: true }).click()
+  // Verify Year/Month switch, click day bar to filter sessions, and 390px/320px responsive layout
+  await wolPage.getByRole('button', { name: '本月', exact: true }).click()
+  const todayDayBtn = wolPage.locator('.bar-col').nth(new Date().getDate() - 1)
+  await todayDayBtn.click()
+  await wolPage.getByRole('button', { name: '查看全部', exact: true }).waitFor()
+  await wolPage.getByRole('button', { name: '查看全部', exact: true }).click()
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
     await page.waitForFunction(() => (document.querySelector('.wol-page')?.clientWidth || 0) >= 260)

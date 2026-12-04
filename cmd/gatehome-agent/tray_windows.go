@@ -18,13 +18,17 @@ import (
 )
 
 const (
-	wmDestroy    = 0x0002
-	wmCommand    = 0x0111
-	wmNull       = 0x0000
-	wmLButtonUp  = 0x0202
-	wmRButtonUp  = 0x0205
-	wmTrayEvent  = 0x8001 // WM_APP + 1
-	wmTrayUpdate = 0x8002 // WM_APP + 2
+	wmDestroy             = 0x0002
+	wmEndSession          = 0x0016
+	wmPowerBroadcast      = 0x0218
+	wmCommand             = 0x0111
+	wmNull                = 0x0000
+	wmLButtonUp           = 0x0202
+	wmRButtonUp           = 0x0205
+	wmTrayEvent           = 0x8001 // WM_APP + 1
+	wmTrayUpdate          = 0x8002 // WM_APP + 2
+	pbtApmSuspend         = 0x0004
+	pbtApmResumeAutomatic = 0x0012
 
 	nimAdd    = 0x00000000
 	nimModify = 0x00000001
@@ -210,14 +214,15 @@ func setUTF16Fixed(dst []uint16, s string) {
 }
 
 type trayController struct {
-	hwnd       uintptr
-	hIcon      uintptr
-	cfgPath    string
-	triggerCh  chan<- struct{}
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	statusLine string
-	tooltip    string
+	hwnd        uintptr
+	hIcon       uintptr
+	cfgPath     string
+	triggerCh   chan<- struct{}
+	sendOffline func()
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	statusLine  string
+	tooltip     string
 }
 
 func (tc *trayController) updateStatus(statusLine, tooltip string) {
@@ -345,6 +350,27 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 		return 0
+	case wmEndSession:
+		if wParam != 0 && tc != nil && tc.sendOffline != nil {
+			tc.sendOffline()
+		}
+		return 0
+	case wmPowerBroadcast:
+		if wParam == pbtApmSuspend {
+			if tc != nil && tc.sendOffline != nil {
+				tc.sendOffline()
+			}
+			return 1
+		}
+		if wParam == pbtApmResumeAutomatic {
+			if tc != nil {
+				select {
+				case tc.triggerCh <- struct{}{}:
+				default:
+				}
+			}
+			return 1
+		}
 	case wmDestroy:
 		var nid notifyIconDataW
 		nid.cbSize = uint32(unsafe.Sizeof(nid))
@@ -358,19 +384,20 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	return ret
 }
 
-func runWithTray(ctx context.Context, cancel context.CancelFunc, cfgPath string, triggerCh chan<- struct{}, worker func(updateStatus func(statusLine, tooltip string))) {
+func runWithTray(ctx context.Context, cancel context.CancelFunc, cfgPath string, triggerCh chan<- struct{}, sendOffline func(), worker func(updateStatus func(statusLine, tooltip string))) {
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	className, _ := windows.UTF16PtrFromString("GateHomeAgentTrayClass")
 	winName, _ := windows.UTF16PtrFromString("GateHomeAgentTrayWindow")
 
 	hIcon := buildTrayIconHandle()
 	tc := &trayController{
-		hIcon:      hIcon,
-		cfgPath:    cfgPath,
-		triggerCh:  triggerCh,
-		cancel:     cancel,
-		statusLine: "状态：正在启动…",
-		tooltip:    "GateHome 主机监控 - 正在连接",
+		hIcon:       hIcon,
+		cfgPath:     cfgPath,
+		triggerCh:   triggerCh,
+		sendOffline: sendOffline,
+		cancel:      cancel,
+		statusLine:  "状态：正在启动…",
+		tooltip:     "GateHome 主机监控 - 正在连接",
 	}
 	activeTrayController = tc
 

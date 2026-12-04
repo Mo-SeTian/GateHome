@@ -20,8 +20,8 @@ import (
 const (
 	hostMonitorHistoryFile = "host-monitor-history.json"
 	hostMonitorMaxSamples  = 120
-	hostMonitorMaxSessions = 100
-	hostMonitorDailyDays   = 35
+	hostMonitorMaxSessions = 500
+	hostMonitorDailyDays   = 365 * 5
 	hostMonitorFlushGap    = 30 * time.Second
 )
 
@@ -87,6 +87,7 @@ type HostDailyStat struct {
 }
 
 type HostAgentReport struct {
+	Event         string          `json:"event,omitempty"`
 	Hostname      string          `json:"hostname,omitempty"`
 	OS            string          `json:"os,omitempty"`
 	AgentVersion  string          `json:"agent_version,omitempty"`
@@ -151,9 +152,10 @@ type HostTelemetryView struct {
 	TodayBoots     int                `json:"today_boots"`
 	WeekOnlineSec  int64              `json:"week_online_sec"`
 	WeekBoots      int                `json:"week_boots"`
-	Bars7d         []HostDailyBar     `json:"bars_7d"`
-	Bars30d        []HostDailyBar     `json:"bars_30d"`
-	CPU            HostCPUStats       `json:"cpu"`
+	Bars7d         []HostDailyBar           `json:"bars_7d"`
+	Bars30d        []HostDailyBar           `json:"bars_30d"`
+	Daily          map[string]HostDailyStat `json:"daily,omitempty"`
+	CPU            HostCPUStats             `json:"cpu"`
 	GPU            HostGPUStats       `json:"gpu"`
 	RAM            HostRAMStats       `json:"ram"`
 	Disks          []HostDiskStats    `json:"disks"`
@@ -368,6 +370,40 @@ func (m *hostMonitorStore) reconcileTimeoutsLocked(devices []WOLDevice, now time
 	return transitions
 }
 
+func (m *hostMonitorStore) RecordAgentOffline(dev WOLDevice, now time.Time) bool {
+	now = now.UTC()
+	m.mu.Lock()
+	m.loadLocked()
+	rec := m.records[dev.ID]
+	if rec == nil || !rec.Online {
+		m.mu.Unlock()
+		return false
+	}
+	if !rec.LastSeen.IsZero() && now.After(rec.LastSeen) {
+		delta := now.Sub(rec.LastSeen)
+		maxDelta := hostAgentTimeout(dev)
+		if delta > maxDelta {
+			delta = maxDelta
+		}
+		addDailyOnlineSecondsLocked(rec, now, int64(delta.Seconds()), false)
+	}
+	if len(rec.Sessions) > 0 && rec.Sessions[0].Running {
+		rec.Sessions[0].Running = false
+		rec.Sessions[0].EndedAt = now
+		if dur := int64(now.Sub(rec.Sessions[0].StartedAt).Seconds()); dur > rec.Sessions[0].DurationSec {
+			rec.Sessions[0].DurationSec = dur
+		}
+	}
+	rec.Online = false
+	rec.State = "offline"
+	rec.LastSeen = now
+	m.dirty = true
+	m.mu.Unlock()
+
+	m.flushIfNeeded(true, nil, now)
+	return true
+}
+
 func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport, now time.Time) (powerChanged bool, becameOnline bool) {
 	now = now.UTC()
 	m.mu.Lock()
@@ -385,11 +421,20 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 		if diff > 90*time.Second {
 			newBoot = true
 			if len(rec.Sessions) > 0 && rec.Sessions[0].Running {
+				endedAt := rec.LastSeen
+				if endedAt.IsZero() {
+					endedAt = now
+				}
 				rec.Sessions[0].Running = false
-				rec.Sessions[0].EndedAt = rec.LastSeen
+				rec.Sessions[0].EndedAt = endedAt
+				if dur := int64(endedAt.Sub(rec.Sessions[0].StartedAt).Seconds()); dur > rec.Sessions[0].DurationSec {
+					rec.Sessions[0].DurationSec = dur
+				}
 			}
 		}
 	}
+
+	fastStartupResume := newBoot && len(rec.Sessions) > 0 && !rec.Sessions[0].Running && !rec.Sessions[0].EndedAt.IsZero() && !bootAt.After(rec.Sessions[0].EndedAt)
 
 	var deltaSec int64
 	if wasOnline && !newBoot && !rec.LastSeen.IsZero() && now.After(rec.LastSeen) {
@@ -399,23 +444,33 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 			delta = maxDelta
 		}
 		deltaSec = int64(delta.Seconds())
-	} else if newBoot {
+	} else if newBoot && !fastStartupResume {
 		if rep.UptimeSeconds > 0 && rep.UptimeSeconds <= 180 {
 			deltaSec = rep.UptimeSeconds
 		}
 	}
 
 	if newBoot {
-		via := resolveWakeAttribution(dev, bootAt)
-		dur := rep.UptimeSeconds
-		if dur <= 0 {
-			dur = int64(now.Sub(bootAt).Seconds())
-		}
-		if dur < 0 {
+		var sessionStart time.Time
+		var dur int64
+		var via string
+		if fastStartupResume {
+			sessionStart = now
 			dur = 0
+			via = resolveWakeAttribution(dev, now)
+		} else {
+			sessionStart = bootAt
+			dur = rep.UptimeSeconds
+			if dur <= 0 {
+				dur = int64(now.Sub(bootAt).Seconds())
+			}
+			if dur < 0 {
+				dur = 0
+			}
+			via = resolveWakeAttribution(dev, bootAt)
 		}
 		session := HostPowerSession{
-			StartedAt:   bootAt,
+			StartedAt:   sessionStart,
 			DurationSec: dur,
 			Via:         via,
 			Running:     true,
@@ -425,10 +480,7 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 			rec.Sessions = rec.Sessions[:hostMonitorMaxSessions]
 		}
 	} else if len(rec.Sessions) > 0 && rec.Sessions[0].Running {
-		dur := rep.UptimeSeconds
-		if dur <= 0 {
-			dur = int64(now.Sub(rec.Sessions[0].StartedAt).Seconds())
-		}
+		dur := int64(now.Sub(rec.Sessions[0].StartedAt).Seconds())
 		if dur > rec.Sessions[0].DurationSec {
 			rec.Sessions[0].DurationSec = dur
 		}
@@ -461,7 +513,9 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 		rec.ReportedIP = ip
 	}
 	rec.BootTime = bootAt
-	if rep.UptimeSeconds > 0 {
+	if len(rec.Sessions) > 0 && rec.Sessions[0].Running {
+		rec.UptimeSeconds = rec.Sessions[0].DurationSec
+	} else if rep.UptimeSeconds > 0 {
 		rec.UptimeSeconds = rep.UptimeSeconds
 	} else {
 		rec.UptimeSeconds = int64(now.Sub(bootAt).Seconds())
@@ -644,10 +698,15 @@ func (m *hostMonitorStore) BuildTelemetry(devices []WOLDevice, now time.Time) (m
 			if rec.Online {
 				view.UptimeSeconds = rec.UptimeSeconds
 				if len(rec.Sessions) > 0 && rec.Sessions[0].Running {
+					view.BootTime = rec.Sessions[0].StartedAt.Format(time.RFC3339)
 					liveDur := int64(now.Sub(rec.Sessions[0].StartedAt).Seconds())
-					if liveDur > view.UptimeSeconds {
-						view.UptimeSeconds = liveDur
+					if liveDur < 0 {
+						liveDur = 0
 					}
+					if rec.Sessions[0].DurationSec > liveDur {
+						liveDur = rec.Sessions[0].DurationSec
+					}
+					view.UptimeSeconds = liveDur
 				}
 			}
 			view.CPU = rec.CPU
@@ -665,16 +724,21 @@ func (m *hostMonitorStore) BuildTelemetry(devices []WOLDevice, now time.Time) (m
 			view.Samples = slices.Clone(rec.Samples[sampleStart:])
 
 			sessEnd := len(rec.Sessions)
-			if sessEnd > 20 {
-				sessEnd = 20
+			if sessEnd > 100 {
+				sessEnd = 100
 			}
 			view.Sessions = slices.Clone(rec.Sessions[:sessEnd])
 			if view.Online && len(view.Sessions) > 0 && view.Sessions[0].Running {
-				if d := int64(now.Sub(view.Sessions[0].StartedAt).Seconds()); d > view.Sessions[0].DurationSec {
-					view.Sessions[0].DurationSec = d
-				}
+				view.Sessions[0].DurationSec = view.UptimeSeconds
 			}
 
+			if len(rec.Daily) > 0 {
+				dailyCopy := make(map[string]HostDailyStat, len(rec.Daily))
+				for k, ds := range rec.Daily {
+					dailyCopy[k] = ds
+				}
+				view.Daily = dailyCopy
+			}
 			if ds, ok := rec.Daily[todayKey]; ok {
 				view.TodayOnlineSec = ds.OnlineSeconds
 				view.TodayBoots = ds.BootCount
@@ -808,6 +872,26 @@ func (a *Admin) agentReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
+	interval := dev.ReportInterval
+	if interval <= 0 {
+		interval = 30
+	}
+	if strings.EqualFold(strings.TrimSpace(rep.Event), "offline") {
+		if a.hostMonitor.RecordAgentOffline(dev, now) {
+			a.emitHostPowerTransitions([]hostPowerTransition{{
+				Device: dev,
+				Online: false,
+				Reason: "Windows 关机或休眠主动离线",
+				At:     now,
+			}})
+		}
+		jsonResponse(w, 200, map[string]any{
+			"ok":       true,
+			"host_id":  dev.ID,
+			"interval": interval,
+		})
+		return
+	}
 	powerChanged, becameOnline := a.hostMonitor.RecordAgentReport(dev, rep, now)
 	if powerChanged && becameOnline {
 		a.emitHostPowerTransitions([]hostPowerTransition{{
@@ -816,10 +900,6 @@ func (a *Admin) agentReport(w http.ResponseWriter, r *http.Request) {
 			Reason: "Windows 小软件上线汇报",
 			At:     now,
 		}})
-	}
-	interval := dev.ReportInterval
-	if interval <= 0 {
-		interval = 30
 	}
 	jsonResponse(w, 200, map[string]any{
 		"ok":       true,
