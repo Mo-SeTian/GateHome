@@ -137,6 +137,10 @@ func (a *Admin) wakeRoute(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func generateAgentToken() string {
+	return "gh_ag_" + strings.ToLower(rand.Text())
+}
+
 func normalizedWOLDeviceInput(d WOLDevice) WOLDevice {
 	d.ID = strings.TrimSpace(d.ID)
 	d.Name = strings.TrimSpace(d.Name)
@@ -151,6 +155,16 @@ func normalizedWOLDeviceInput(d WOLDevice) WOLDevice {
 	d.IP = strings.TrimSpace(d.IP)
 	d.RouteID = strings.TrimSpace(d.RouteID)
 	d.Notes = strings.TrimSpace(d.Notes)
+	d.MonitorMode = strings.TrimSpace(strings.ToLower(d.MonitorMode))
+	switch d.MonitorMode {
+	case "agent", "probe":
+	default:
+		d.MonitorMode = "probe"
+	}
+	d.AgentToken = strings.TrimSpace(d.AgentToken)
+	if d.ReportInterval == 0 {
+		d.ReportInterval = 30
+	}
 	return d
 }
 
@@ -174,6 +188,9 @@ func (a *Admin) createWOLDevice(w http.ResponseWriter, r *http.Request) {
 	device := normalizedWOLDeviceInput(input)
 	if device.ID == "" {
 		device.ID = "wol-" + rand.Text()
+	}
+	if device.AgentToken == "" {
+		device.AgentToken = generateAgentToken()
 	}
 
 	a.updateMu.Lock()
@@ -243,6 +260,12 @@ func (a *Admin) updateWOLDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if device.LastWokenAt == "" {
 		device.LastWokenAt = cfg.WOLDevices[idx].LastWokenAt
+	}
+	if device.AgentToken == "" {
+		device.AgentToken = cfg.WOLDevices[idx].AgentToken
+	}
+	if device.AgentToken == "" {
+		device.AgentToken = generateAgentToken()
 	}
 	cfg.WOLDevices[idx] = device
 	if err := a.store.UpdateAllCredentials(cfg, nil, nil, nil, nil, nil, nil, nil, nil, before.Revision); err != nil {
@@ -437,6 +460,14 @@ func (a *Admin) wolDeviceStatuses(w http.ResponseWriter, r *http.Request) {
 		}(dev)
 	}
 	wg.Wait()
+	if a.hostMonitor != nil {
+		now := time.Now().UTC()
+		for _, dev := range devices {
+			if st, ok := statuses[dev.ID]; ok {
+				a.hostMonitor.ObserveProbe(dev, st, now)
+			}
+		}
+	}
 	jsonResponse(w, 200, map[string]any{
 		"statuses": statuses,
 	})

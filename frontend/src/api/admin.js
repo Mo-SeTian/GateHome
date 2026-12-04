@@ -32,6 +32,13 @@ export const adminApi = {
   wakeWOLDevice: (id) => request(`/api/wol/devices/${encodeURIComponent(id)}/wake`, { method: 'POST', body: {} }),
   wolStatus: (signal) => request('/api/wol/status', { signal }),
   wolARPNeighbors: (signal) => request('/api/wol/arp', { signal }),
+  wolHostsTelemetry: (signal) => request('/api/wol/hosts/telemetry', { signal }),
+  rotateWOLAgentToken: (id) => request(`/api/wol/devices/${encodeURIComponent(id)}/agent-token`, { method: 'POST', body: {} }),
+  wolAgentInstallScriptURL: (id, server) => {
+    const qs = server ? `?server=${encodeURIComponent(server)}` : ''
+    return `/api/wol/devices/${encodeURIComponent(id)}/agent-install.ps1${qs}`
+  },
+  wolAgentDownloadURL: () => '/api/wol/agent/download',
   revealCredential: (body, signal) => request('/api/credentials/reveal', { method: 'POST', body, signal }),
   restart: () => request('/api/maintenance/restart', { method: 'POST', body: {} }),
   maintenance: (signal) => request('/api/maintenance', { signal }),

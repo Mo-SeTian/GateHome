@@ -62,7 +62,7 @@ const routes = [
   },
   {
     path: '/wol', name: 'Wol', component: () => import('@/views/WolView.vue'),
-    meta: { title: '局域网唤醒', icon: 'Power' }
+    meta: { title: '局域网主机', icon: 'Power' }
   },
   {
     path: '/mihomo',

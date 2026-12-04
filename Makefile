@@ -1,6 +1,7 @@
-.PHONY: frontend build test linux release
+.PHONY: frontend build test linux release agent-windows
 VERSION := $(shell cat VERSION)
 LDFLAGS := -s -w -X gatehouse/internal/gateway.Version=$(VERSION)
+AGENT_LDFLAGS := -s -w -H=windowsgui -X main.version=$(VERSION)
 UNAME_SM := $(shell uname -s)/$(shell uname -m)
 
 frontend:
@@ -32,5 +33,9 @@ linux: frontend
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='$(LDFLAGS)' -o dist/gatehouse-linux-amd64 ./cmd/gatehouse
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='$(LDFLAGS)' -o dist/gatehouse-linux-arm64 ./cmd/gatehouse
 
-release: linux
+agent-windows:
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='$(AGENT_LDFLAGS)' -o dist/gatehome-agent-windows-amd64.exe ./cmd/gatehome-agent
+
+release: linux agent-windows
 	python3 scripts/package_release.py

@@ -196,16 +196,20 @@ type Config struct {
 }
 
 type WOLDevice struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Icon        string `json:"icon,omitempty"` // server | desktop | nas | vm
-	MAC         string `json:"mac"`
-	Broadcast   string `json:"broadcast,omitempty"`
-	IP          string `json:"ip,omitempty"`
-	ProbePort   int    `json:"probe_port,omitempty"`
-	RouteID     string `json:"route_id,omitempty"`
-	Notes       string `json:"notes,omitempty"`
-	LastWokenAt string `json:"last_woken_at,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Icon           string `json:"icon,omitempty"` // server | desktop | nas | vm
+	MAC            string `json:"mac"`
+	Broadcast      string `json:"broadcast,omitempty"`
+	IP             string `json:"ip,omitempty"`
+	ProbePort      int    `json:"probe_port,omitempty"`
+	RouteID        string `json:"route_id,omitempty"`
+	Notes          string `json:"notes,omitempty"`
+	LastWokenAt    string `json:"last_woken_at,omitempty"`
+	MonitorMode    string `json:"monitor_mode,omitempty"`    // probe | agent
+	AgentToken     string `json:"agent_token,omitempty"`     // Bearer token for Windows agent
+	ReportInterval int    `json:"report_interval,omitempty"` // Report interval in seconds (10-300, default 30)
+	NotifyPower    bool   `json:"notify_power,omitempty"`    // Emit power online/offline notification
 }
 
 type State struct {
@@ -1139,6 +1143,12 @@ func Validate(c Config) error {
 		}
 		if d.ProbePort < 0 || d.ProbePort > 65535 {
 			return errors.New("WOL 设备探测端口须在 0–65535 之间")
+		}
+		if d.MonitorMode != "" && d.MonitorMode != "probe" && d.MonitorMode != "agent" {
+			return errors.New("WOL 设备监控模式仅支持 probe 或 agent")
+		}
+		if d.ReportInterval != 0 && (d.ReportInterval < 10 || d.ReportInterval > 300) {
+			return errors.New("Agent 上报周期须在 10–300 秒之间")
 		}
 		if len([]rune(d.Notes)) > 300 {
 			return errors.New("WOL 设备备注长度不能超过 300 字")

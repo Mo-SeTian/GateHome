@@ -69,7 +69,7 @@ const sections = [
     ['/routes', '网关接入', Network],
     ['/access', '访问安全', ShieldAlert],
     ['/remote-home', '远程回家', House],
-    ['/wol', '局域网唤醒', Power],
+    ['/wol', '局域网主机', Power],
     ['/mihomo', '代理分流', GitFork]
   ],
   [

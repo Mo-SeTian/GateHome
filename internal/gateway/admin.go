@@ -52,6 +52,7 @@ type Admin struct {
 	discovery             serviceDiscovery
 	health                serviceHealthCache
 	icons                 iconLibrary
+	hostMonitor           *hostMonitorStore
 	incidentCooldown      map[string]time.Time
 	ddnsFailCounts        map[string]int
 }
@@ -75,6 +76,7 @@ func NewAdmin(store *Store, proxy *Proxy, certs *Certificates, jobs *Jobs, admin
 		passkeyFlows:     map[string]passkeyFlow{},
 		attempts:         map[string]routeAttempts{},
 		domainDNS:        newDomainDNS(store),
+		hostMonitor:      newHostMonitorStore(store),
 		incidentCooldown: map[string]time.Time{},
 		ddnsFailCounts:   map[string]int{},
 	}
@@ -207,6 +209,13 @@ func (a *Admin) Handler() http.Handler {
 	mux.HandleFunc("POST /api/wol/devices/{id}/wake", a.requireAuth(a.wakeWOLDevice))
 	mux.HandleFunc("GET /api/wol/status", a.requireAuth(a.wolDeviceStatuses))
 	mux.HandleFunc("GET /api/wol/arp", a.requireAuth(a.listARPNeighbors))
+	mux.HandleFunc("GET /api/wol/hosts/telemetry", a.requireAuth(a.wolHostsTelemetry))
+	mux.HandleFunc("POST /api/wol/devices/{id}/agent-token", a.requireAuth(a.rotateWOLAgentToken))
+	mux.HandleFunc("GET /api/wol/devices/{id}/agent-install.ps1", a.requireAuth(a.wolAgentInstallScript))
+	mux.HandleFunc("GET /api/wol/agent/download", a.requireAuth(a.downloadWOLAgentBinary))
+	mux.HandleFunc("POST /api/agent/report", a.agentReport)
+	mux.HandleFunc("GET /api/agent/download", a.agentTokenDownloadBinary)
+	mux.HandleFunc("GET /api/agent/install.ps1", a.agentTokenInstallScript)
 	mux.HandleFunc("GET /api/status", a.requireAuth(a.status))
 	a.maintenanceRoutes(mux)
 	a.webDAVBackupRoutes(mux)
@@ -410,7 +419,7 @@ func (a *Admin) Handler() http.Handler {
 			mcpHandler.ServeHTTP(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/status" && r.URL.Path != "/api/dashboard" && r.URL.Path != "/api/service-health" && !(r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/backups/")) && r.URL.Path != "/api/logs" && r.URL.Path != "/api/statistics" && r.URL.Path != "/api/ddns/records" && r.URL.Path != "/api/maintenance/online-update-status" && !(r.Method == "GET" && (r.URL.Path == "/api/ip-blocks" || r.URL.Path == "/api/runtime" || r.URL.Path == "/api/remote-home" || r.URL.Path == "/api/account/sessions" || r.URL.Path == "/api/mihomo/logs" || strings.HasPrefix(r.URL.Path, "/api/service-health/") || strings.HasPrefix(r.URL.Path, "/api/service-discovery/") || strings.HasPrefix(r.URL.Path, "/api/route-images/") || r.URL.Path == "/api/icons" || strings.HasPrefix(r.URL.Path, "/api/icons/"))) && r.URL.Path != "/api/mihomo/ctrl" && !strings.HasPrefix(r.URL.Path, "/api/mihomo/ctrl/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/status" && r.URL.Path != "/api/dashboard" && r.URL.Path != "/api/service-health" && r.URL.Path != "/api/agent/report" && r.URL.Path != "/api/wol/hosts/telemetry" && !(r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/backups/")) && r.URL.Path != "/api/logs" && r.URL.Path != "/api/statistics" && r.URL.Path != "/api/ddns/records" && r.URL.Path != "/api/maintenance/online-update-status" && !(r.Method == "GET" && (r.URL.Path == "/api/ip-blocks" || r.URL.Path == "/api/runtime" || r.URL.Path == "/api/remote-home" || r.URL.Path == "/api/account/sessions" || r.URL.Path == "/api/mihomo/logs" || strings.HasPrefix(r.URL.Path, "/api/service-health/") || strings.HasPrefix(r.URL.Path, "/api/service-discovery/") || strings.HasPrefix(r.URL.Path, "/api/route-images/") || r.URL.Path == "/api/icons" || strings.HasPrefix(r.URL.Path, "/api/icons/"))) && r.URL.Path != "/api/mihomo/ctrl" && !strings.HasPrefix(r.URL.Path, "/api/mihomo/ctrl/") {
 			started := time.Now()
 			logged := &loggedResponseWriter{ResponseWriter: w}
 			w = logged
@@ -473,6 +482,10 @@ func (a *Admin) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if strings.HasPrefix(r.URL.Path, "/api/agent/") {
+			mux.ServeHTTP(w, r)
+			return
+		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			isUpload := r.URL.Path == "/api/maintenance/inspect-update" || r.URL.Path == "/api/maintenance/inspect-backup" || r.URL.Path == "/api/route-images/upload" || r.URL.Path == "/api/icons/upload" || r.URL.Path == "/api/mihomo/core/upload" || r.URL.Path == "/api/mihomo/geodata/upload"
 			contentOK := strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") || (isUpload && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data;"))

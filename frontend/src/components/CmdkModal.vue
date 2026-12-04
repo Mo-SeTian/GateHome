@@ -225,8 +225,8 @@ const pages = [
     path: '/remote-home', icon: Network, keywords: ['VPN', 'WireGuard', '家庭局域网', '握手']
   },
   {
-    title: '局域网唤醒 (Wake-on-LAN)', subtitle: '唤醒局域网主机、ARP 导入 MAC 与在线状态探测',
-    path: '/wol', icon: Power, keywords: ['wol', 'wake', '局域网唤醒', '开机', 'mac', 'pve', 'nas', 'arp']
+    title: '局域网主机与远程唤醒 (WOL)', subtitle: '一键开机、Windows 硬件运行监控、在线时长与 ARP 导入',
+    path: '/wol', icon: Power, keywords: ['wol', 'wake', '局域网主机', '局域网唤醒', '开机', 'mac', 'pve', 'nas', 'arp', 'windows', '监控', 'cpu', 'gpu', '在线时长', '开机次数', 'agent']
   },
   {
     title: '代理分流 (Mihomo)', subtitle: '局域网代理端口、策略组节点与自定义分流',

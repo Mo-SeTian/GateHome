@@ -3,8 +3,10 @@
     <header class="page-head">
       <div class="page-head-row">
         <div class="page-head-title">
-          <h1>局域网唤醒</h1>
-          <p class="page-sub">管理家庭局域网主机（PVE、NAS、台式机等），一键发送 Wake-on-LAN 魔术包并自动探测上线</p>
+          <h1>局域网主机</h1>
+          <p class="page-sub">
+            远程 Wake-on-LAN 唤醒、Windows 小软件开机自动汇报、在线时长与开机次数记录，以及 CPU/GPU/内存/磁盘硬件监控
+          </p>
         </div>
         <div class="wol-header-actions">
           <button type="button" class="btn btn-secondary btn-sm" :disabled="arpLoading" @click="openArpImport">
@@ -13,14 +15,14 @@
           </button>
           <button type="button" class="btn btn-primary btn-sm" @click="openDevice()">
             <Plus :size="15" aria-hidden="true" />
-            <span>添加设备</span>
+            <span>新增主机</span>
           </button>
         </div>
       </div>
     </header>
 
-    <div class="wol-toolbar">
-      <div class="wol-filters" role="group" aria-label="设备状态筛选">
+    <div v-if="devices.length" class="wol-toolbar">
+      <div class="wol-filters" role="group" aria-label="主机状态筛选">
         <button
           v-for="tab in filterTabs"
           :key="tab.id"
@@ -32,104 +34,456 @@
           {{ tab.label }} <span class="mono">{{ tab.count }}</span>
         </button>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" :disabled="probing || !devices.length" @click="refreshStatuses">
-        <RefreshCw :size="14" :class="{ spin: probing }" aria-hidden="true" />
-        <span>{{ probing ? '探测中…' : '刷新在线状态' }}</span>
-      </button>
+      <div class="wol-toolbar-right">
+        <span v-if="lastUpdatedAt" class="refresh-hint mono">最近刷新 {{ lastUpdatedAt }}</span>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="refreshing" @click="refreshTelemetry(true)">
+          <RefreshCw :size="14" :class="{ spin: refreshing }" aria-hidden="true" />
+          <span>{{ refreshing ? '刷新中…' : '立即刷新' }}</span>
+        </button>
+      </div>
     </div>
 
     <p v-if="error" class="report-error" role="alert">{{ error }}</p>
 
-    <section v-if="filteredDevices.length" class="wol-grid" aria-label="局域网唤醒设备列表">
-      <SpotlightCard v-for="device in filteredDevices" :key="device.id" class="wol-card">
-        <div class="wol-card-head">
-          <div class="wol-identity">
-            <div class="wol-icon-box" :class="`tone-${deviceState(device)}`">
-              <component :is="iconFor(device.icon)" :size="18" aria-hidden="true" />
-            </div>
-            <div class="wol-name-col">
-              <h2>{{ device.name }}</h2>
-              <span class="wol-mac mono">{{ device.mac }}</span>
-            </div>
-          </div>
-          <span class="badge" :class="badgeClassFor(device)">
-            {{ statusLabelFor(device) }}
+    <!-- Host Switcher Strip -->
+    <section v-if="filteredDevices.length" class="host-strip" aria-label="局域网主机切换栏">
+      <button
+        v-for="dev in filteredDevices"
+        :key="dev.id"
+        type="button"
+        class="host-tab"
+        :class="{ active: activeDevice?.id === dev.id }"
+        @click="activeHostId = dev.id"
+      >
+        <div class="host-tab-top">
+          <span class="host-tab-name">
+            <span class="status-dot" :class="`dot-${deviceState(dev)}`" aria-hidden="true"></span>
+            <component :is="iconFor(dev.icon)" :size="15" aria-hidden="true" />
+            <span class="host-name-ellipsis">{{ dev.name }}</span>
           </span>
+          <span class="badge" :class="badgeClassFor(dev)">{{ statusLabelFor(dev) }}</span>
         </div>
+        <div class="host-tab-meta">
+          <span class="mono">{{ dev.ip || hostTele(dev.id)?.reported_ip || dev.mac }}</span>
+          <span class="mono">{{ hostTabSummary(dev) }}</span>
+        </div>
+      </button>
+    </section>
 
-        <dl class="wol-meta">
-          <div>
-            <dt>广播地址</dt>
-            <dd class="mono">{{ device.broadcast || '255.255.255.255:9' }}</dd>
+    <!-- Active Host Detail Dashboard -->
+    <template v-if="activeDevice">
+      <!-- KPI Row -->
+      <section class="kpi-grid" aria-label="主机在线统计概览">
+        <SpotlightCard class="kpi-card">
+          <div class="kpi-label">
+            <span>当前连续开机</span>
+            <span>{{ activeTele.source === 'agent' ? 'Agent' : '探活' }}</span>
           </div>
-          <div>
-            <dt>在线探测</dt>
-            <dd class="mono">
-              <template v-if="device.ip">
-                {{ device.ip }}{{ device.probe_port ? `:${device.probe_port}` : '' }}
-                <span v-if="statuses[device.id]?.state === 'online' && statuses[device.id]?.latency_ms" class="latency-chip">
-                  {{ statuses[device.id].latency_ms }} ms{{ !device.probe_port && statuses[device.id]?.port ? ` · :${statuses[device.id].port}` : '' }}
-                </span>
-              </template>
-              <span v-else class="muted-val">未配置探测 IP</span>
-            </dd>
+          <div class="kpi-val" :class="activeState === 'online' ? 'ok' : 'warn'">
+            {{ activeState === 'online' ? formatDuration(activeTele.uptime_seconds) : '已离线' }}
           </div>
-          <div>
-            <dt>上次唤醒</dt>
-            <dd>{{ device.last_woken_at ? reportDate(device.last_woken_at) : '从未' }}</dd>
+          <div class="kpi-sub">
+            <template v-if="activeState === 'online' && activeTele.boot_time">
+              启动于 {{ formatShortTime(activeTele.boot_time) }}
+            </template>
+            <template v-else-if="activeDevice.last_woken_at">
+              上次唤醒 {{ reportDate(activeDevice.last_woken_at) }}
+            </template>
+            <template v-else>等待开机或唤醒</template>
           </div>
-          <div v-if="device.notes">
-            <dt>备注</dt>
-            <dd>{{ device.notes }}</dd>
-          </div>
-        </dl>
+        </SpotlightCard>
 
-        <div class="wol-card-actions">
-          <button
-            type="button"
-            class="btn btn-primary btn-sm wol-wake-btn"
-            :disabled="waking[device.id]"
-            @click="wakeDevice(device)"
-          >
-            <Power :size="14" aria-hidden="true" />
-            <span>{{ waking[device.id] ? `唤醒中 (${wakeElapsed[device.id] || 0}s)` : '一键唤醒' }}</span>
-          </button>
-          <a
-            v-if="linkedURL(device)"
-            :href="linkedURL(device)"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn-secondary btn-sm"
-            title="打开关联的反代服务"
-          >
-            <ExternalLink :size="14" aria-hidden="true" /> 打开
-          </a>
-          <div class="wol-edit-group">
-            <button type="button" class="btn btn-ghost btn-sm" :aria-label="`编辑 ${device.name}`" @click="openDevice(device)">
+        <SpotlightCard class="kpi-card">
+          <div class="kpi-label">
+            <span>今日在线时长</span>
+            <span class="mono">开机 {{ activeTele.today_boots || 0 }} 次</span>
+          </div>
+          <div class="kpi-val">{{ formatDuration(activeTele.today_online_sec) }}</div>
+          <div class="kpi-sub">按自启心跳与探活自动累计</div>
+        </SpotlightCard>
+
+        <SpotlightCard class="kpi-card">
+          <div class="kpi-label">
+            <span>近 7 天累计</span>
+            <span class="mono">共 {{ activeTele.week_boots || 0 }} 次</span>
+          </div>
+          <div class="kpi-val">{{ formatHoursTotal(activeTele.week_online_sec) }}</div>
+          <div class="kpi-sub">日均开机 {{ formatAvgHours(activeTele.week_online_sec) }}</div>
+        </SpotlightCard>
+
+        <SpotlightCard class="kpi-card">
+          <div class="kpi-label">
+            <span>状态采集方式</span>
+            <span class="mono">{{ activeDevice.monitor_mode === 'agent' ? 'Agent' : 'TCP 探测' }}</span>
+          </div>
+          <div class="kpi-val kpi-val-sm">
+            {{ statusChannelHeadline(activeDevice, activeTele) }}
+          </div>
+          <div class="kpi-sub mono">{{ statusChannelSub(activeDevice, activeTele) }}</div>
+        </SpotlightCard>
+      </section>
+
+      <!-- Hero + Hardware Metrics -->
+      <SpotlightCard class="hero-panel">
+        <div class="hero-top">
+          <div class="hero-id">
+            <div class="wol-icon-box" :class="`tone-${activeState}`">
+              <component :is="iconFor(activeDevice.icon)" :size="20" aria-hidden="true" />
+            </div>
+            <div class="hero-title-col">
+              <div class="hero-title">
+                <h2>{{ activeDevice.name }}</h2>
+                <span class="badge" :class="badgeClassFor(activeDevice)">{{ statusLabelFor(activeDevice) }}</span>
+                <span class="badge badge-neutral">{{ activeDevice.monitor_mode === 'agent' ? 'Windows 小软件监控' : 'TCP 端口探测' }}</span>
+              </div>
+              <div class="hero-specs mono">
+                <span v-if="activeTele.os">{{ activeTele.os }}</span>
+                <span v-if="activeTele.hostname">主机名 {{ activeTele.hostname }}</span>
+                <span>MAC {{ activeDevice.mac }}</span>
+                <span v-if="activeDevice.ip || activeTele.reported_ip">IP {{ activeDevice.ip || activeTele.reported_ip }}</span>
+                <span v-if="activeTele.agent_version">{{ activeTele.agent_version }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero-actions">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="waking[activeDevice.id]"
+              @click="wakeDevice(activeDevice)"
+            >
+              <Power :size="14" aria-hidden="true" />
+              <span>{{ waking[activeDevice.id] ? `唤醒中 (${wakeElapsed[activeDevice.id] || 0}s)` : '一键唤醒' }}</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" @click="openAgentModal(activeDevice)">
+              <Terminal :size="14" aria-hidden="true" />
+              <span>Windows 小软件</span>
+            </button>
+            <a
+              v-if="linkedURL(activeDevice)"
+              :href="linkedURL(activeDevice)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-secondary btn-sm"
+            >
+              <ExternalLink :size="14" aria-hidden="true" />
+              <span>打开服务</span>
+            </a>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="编辑主机" @click="openDevice(activeDevice)">
               <Edit3 :size="14" aria-hidden="true" />
             </button>
-            <button type="button" class="btn btn-ghost btn-sm text-bad" :aria-label="`删除 ${device.name}`" @click="removeDevice(device)">
+            <button type="button" class="btn btn-ghost btn-sm text-bad" aria-label="删除主机" @click="removeDevice(activeDevice)">
               <Trash2 :size="14" aria-hidden="true" />
             </button>
           </div>
         </div>
-      </SpotlightCard>
-    </section>
 
+        <template v-if="hasAgentMetrics(activeTele)">
+          <!-- 4 Hardware Metric Cards -->
+          <div class="hw-grid">
+            <!-- CPU -->
+            <div class="hw-box">
+              <div class="hw-head">
+                <span class="hw-name">CPU 处理器</span>
+                <span class="hw-big mono">{{ fmtPct(activeTele.cpu?.usage) }}%</span>
+              </div>
+              <div class="hw-model">{{ activeTele.cpu?.model || '处理器信息待识别' }}</div>
+              <div class="meter-bar">
+                <div class="meter-fill" :class="usageTone(activeTele.cpu?.usage)" :style="{ width: pctWidth(activeTele.cpu?.usage) }"></div>
+              </div>
+              <div class="hw-facts mono">
+                <span v-if="activeTele.cpu?.cores">{{ activeTele.cpu.cores }} 核 / {{ activeTele.cpu.threads || activeTele.cpu.cores }} 线程</span>
+                <span v-if="activeTele.cpu?.freq_ghz">主频 {{ activeTele.cpu.freq_ghz }} GHz</span>
+                <span v-if="activeTele.cpu?.temp_c">温度 {{ activeTele.cpu.temp_c }} °C</span>
+              </div>
+            </div>
+
+            <!-- GPU -->
+            <div class="hw-box">
+              <div class="hw-head">
+                <span class="hw-name">GPU 显卡</span>
+                <span class="hw-big mono">{{ activeTele.gpu?.vram_total_gb || activeTele.gpu?.usage ? `${fmtPct(activeTele.gpu?.usage)}%` : '待机/核显' }}</span>
+              </div>
+              <div class="hw-model">{{ activeTele.gpu?.model || '未检测到独立显卡传感器' }}</div>
+              <div class="meter-bar">
+                <div class="meter-fill orange" :style="{ width: pctWidth(activeTele.gpu?.usage) }"></div>
+              </div>
+              <div class="hw-facts mono">
+                <span v-if="activeTele.gpu?.vram_total_gb">显存 {{ activeTele.gpu.vram_used_gb }} / {{ activeTele.gpu.vram_total_gb }} GB</span>
+                <span v-if="activeTele.gpu?.temp_c">温度 {{ activeTele.gpu.temp_c }} °C</span>
+                <span v-if="activeTele.gpu?.power_w">功耗 {{ activeTele.gpu.power_w }} W</span>
+                <span v-if="!activeTele.gpu?.vram_total_gb && !activeTele.gpu?.temp_c">安装 NVIDIA 驱动后自动采集显存与功耗</span>
+              </div>
+            </div>
+
+            <!-- RAM -->
+            <div class="hw-box">
+              <div class="hw-head">
+                <span class="hw-name">内存 RAM</span>
+                <span class="hw-big mono">{{ fmtPct(activeTele.ram?.usage) }}%</span>
+              </div>
+              <div class="hw-model mono">
+                {{ activeTele.ram?.used_gb || 0 }} GB / {{ activeTele.ram?.total_gb || 0 }} GB
+              </div>
+              <div class="meter-bar">
+                <div class="meter-fill ok" :style="{ width: pctWidth(activeTele.ram?.usage) }"></div>
+              </div>
+              <div class="hw-facts mono">
+                <span>{{ activeTele.ram?.spec || '物理内存已用比率' }}</span>
+              </div>
+            </div>
+
+            <!-- Disks & Network -->
+            <div class="hw-box">
+              <div class="hw-head">
+                <span class="hw-name">磁盘与网络吞吐</span>
+                <span class="hw-facts mono">↓ {{ fmtRate(activeTele.net?.rx_mbps) }} · ↑ {{ fmtRate(activeTele.net?.tx_mbps) }} MB/s</span>
+              </div>
+              <div v-if="activeTele.disks?.length" class="disk-rows">
+                <div v-for="disk in activeTele.disks.slice(0, 4)" :key="disk.mount || disk.label" class="disk-row">
+                  <div class="disk-row-top">
+                    <span>{{ disk.label }}</span>
+                    <span>{{ disk.used_gb }} / {{ disk.total_gb }} GB ({{ fmtPct(disk.usage) }}%)</span>
+                  </div>
+                  <div class="meter-bar">
+                    <div class="meter-fill" :class="usageTone(disk.usage)" :style="{ width: pctWidth(disk.usage) }"></div>
+                  </div>
+                </div>
+              </div>
+              <p v-else class="form-note">暂无固定磁盘数据，等待下次 Agent 上报。</p>
+            </div>
+          </div>
+
+          <!-- Real-Time Sparkline Chart -->
+          <div class="spark-box">
+            <div class="spark-head">
+              <strong>近期负载曲线（最近 {{ activeTele.samples?.length || 0 }} 次心跳采样）</strong>
+              <div class="spark-toggles">
+                <button
+                  type="button"
+                  class="spark-pill"
+                  :class="{ off: !seriesVisible.cpu }"
+                  @click="seriesVisible.cpu = !seriesVisible.cpu"
+                >
+                  <span class="dot-sm" style="background: #6366f1"></span>
+                  <span>CPU {{ fmtPct(activeTele.cpu?.usage) }}%</span>
+                </button>
+                <button
+                  type="button"
+                  class="spark-pill"
+                  :class="{ off: !seriesVisible.gpu }"
+                  @click="seriesVisible.gpu = !seriesVisible.gpu"
+                >
+                  <span class="dot-sm" style="background: #f97316"></span>
+                  <span>GPU {{ fmtPct(activeTele.gpu?.usage) }}%</span>
+                </button>
+                <button
+                  type="button"
+                  class="spark-pill"
+                  :class="{ off: !seriesVisible.ram }"
+                  @click="seriesVisible.ram = !seriesVisible.ram"
+                >
+                  <span class="dot-sm" style="background: #10b981"></span>
+                  <span>内存 {{ fmtPct(activeTele.ram?.usage) }}%</span>
+                </button>
+              </div>
+            </div>
+            <svg v-if="(activeTele.samples?.length || 0) >= 2" viewBox="0 0 600 120" class="spark-svg" role="img" aria-label="CPU GPU 内存占用趋势图">
+              <line x1="0" y1="30" x2="600" y2="30" class="spark-grid-line" />
+              <line x1="0" y1="60" x2="600" y2="60" class="spark-grid-line" />
+              <line x1="0" y1="90" x2="600" y2="90" class="spark-grid-line" />
+              <polyline
+                v-if="seriesVisible.cpu"
+                :points="sparkPoints(activeTele.samples, 'cpu')"
+                fill="none"
+                stroke="#6366f1"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <polyline
+                v-if="seriesVisible.gpu"
+                :points="sparkPoints(activeTele.samples, 'gpu')"
+                fill="none"
+                stroke="#f97316"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <polyline
+                v-if="seriesVisible.ram"
+                :points="sparkPoints(activeTele.samples, 'ram')"
+                fill="none"
+                stroke="#10b981"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <p v-else class="form-note">已记录 {{ activeTele.samples?.length || 0 }} 个采样点，收到 2 次以上心跳后自动绘制实时折线图。</p>
+          </div>
+        </template>
+
+        <!-- Probe-only Fallback Banner -->
+        <div v-else class="fallback-banner">
+          <div>
+            <h3>当前主机使用无侵入 TCP 探活模式</h3>
+            <p>
+              GateHome 会持续探测端口并记录开机时长与次数；如需查看 CPU、GPU 温度功耗、内存与磁盘详情，可在目标 Windows 电脑安装轻量小软件。
+            </p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" @click="openAgentModal(activeDevice)">
+            <Terminal :size="14" aria-hidden="true" />
+            <span>部署 Windows 小软件</span>
+          </button>
+        </div>
+      </SpotlightCard>
+
+      <!-- Bottom Split: Online Duration Bar Chart + Power Sessions Timeline -->
+      <section class="split-grid">
+        <SpotlightCard>
+          <div class="sec-head">
+            <h3>每日在线时长与开机次数</h3>
+            <div class="seg" role="group" aria-label="统计天数范围">
+              <button type="button" :class="{ active: barRange === '7d' }" @click="barRange = '7d'">近 7 天</button>
+              <button type="button" :class="{ active: barRange === '30d' }" @click="barRange = '30d'">近 30 天</button>
+            </div>
+          </div>
+          <div class="bar-chart" :class="{ compact: barRange === '30d' }">
+            <div
+              v-for="bar in activeBars"
+              :key="bar.date"
+              class="bar-col"
+              :title="`${bar.date} · 在线 ${formatDuration(bar.online_seconds)} · 开机 ${bar.boot_count} 次`"
+            >
+              <span v-if="barRange === '7d'" class="bar-val">{{ barValueLabel(bar) }}</span>
+              <div class="bar-track">
+                <div class="bar-pill" :style="{ height: barHeightPct(bar) }"></div>
+              </div>
+              <span class="bar-lbl">{{ barLabelText(bar) }}</span>
+            </div>
+          </div>
+        </SpotlightCard>
+
+        <SpotlightCard>
+          <div class="sec-head">
+            <h3>开关机记录</h3>
+            <span class="badge badge-neutral">最近 {{ activeTele.sessions?.length || 0 }} 次</span>
+          </div>
+          <div v-if="activeTele.sessions?.length" class="timeline">
+            <div v-for="(sess, idx) in activeTele.sessions.slice(0, 8)" :key="sess.started_at + idx" class="tl-row">
+              <span class="tl-dot" :class="{ on: sess.running }" aria-hidden="true"></span>
+              <div class="tl-main">
+                <div class="tl-time">
+                  {{ formatShortTime(sess.started_at) }} → {{ sess.running ? '运行中' : formatShortTime(sess.ended_at) }}
+                </div>
+                <div class="tl-sub">{{ sess.via }}</div>
+              </div>
+              <span class="tl-dur">{{ formatDuration(sess.duration_sec) }}</span>
+            </div>
+          </div>
+          <p v-else class="form-note">暂无开关机历史记录，主机上线后会自动生成时间线。</p>
+
+          <label class="notify-row">
+            <span>开机 / 关机离线时推送告警通知</span>
+            <input
+              type="checkbox"
+              class="switch"
+              :checked="Boolean(activeDevice.notify_power)"
+              :disabled="togglingNotify"
+              @change="togglePowerNotify(activeDevice, $event.target.checked)"
+            />
+          </label>
+        </SpotlightCard>
+      </section>
+    </template>
+
+    <!-- Empty State -->
     <SpotlightCard v-else class="report-panel wol-empty">
       <Power :size="32" class="empty-icon" aria-hidden="true" />
-      <p class="empty-title">{{ devices.length ? '当前筛选条件下没有设备' : '尚未添加任何唤醒设备' }}</p>
-      <p class="report-note">点击右上角「从局域网 ARP 导入」或「添加设备」，填入主机 MAC 地址即可随时远程开机。</p>
+      <p class="empty-title">{{ devices.length ? '当前筛选条件下没有主机' : '尚未添加任何局域网主机' }}</p>
+      <p class="report-note">点击右上角「从局域网 ARP 导入」或「新增主机」，填入 MAC 地址或部署 Windows 小软件即可开始管理。</p>
       <div class="wol-empty-actions">
         <button type="button" class="btn btn-secondary btn-sm" @click="openArpImport">从 ARP 导入</button>
-        <button type="button" class="btn btn-primary btn-sm" @click="openDevice()">添加设备</button>
+        <button type="button" class="btn btn-primary btn-sm" @click="openDevice()">新增主机</button>
       </div>
     </SpotlightCard>
+
+    <!-- Windows Agent Deploy Modal -->
+    <dialog ref="agentDialog" class="modal-dialog agent-dialog" aria-labelledby="agent-dialog-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="agent-dialog-title" class="modal-title">Windows 小软件部署与开机自启</h2>
+          <p class="form-note">纯 Go 单文件后台程序（无窗口），开机自动启动并定时向 GateHome 汇报状态</p>
+        </div>
+        <button type="button" class="close-modal-btn" aria-label="关闭" @click="agentDialog?.close()">
+          <X :size="18" />
+        </button>
+      </div>
+      <div v-if="agentDevice" class="modal-body">
+        <div class="form-row-2">
+          <label class="form-group">
+            目标主机
+            <input class="form-input" :value="agentDevice.name" readonly />
+          </label>
+          <label class="form-group">
+            GateHome 上报地址（Windows 需可访问此地址）
+            <input v-model.trim="agentServerURL" class="form-input mono" placeholder="https://your-gatehome:18443" />
+          </label>
+        </div>
+
+        <div class="token-row">
+          <div class="token-meta">
+            <span class="token-label">主机通讯令牌（Agent Token）</span>
+            <code class="mono token-val">{{ agentDevice.agent_token || '尚未生成' }}</code>
+          </div>
+          <div class="token-actions">
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="!agentDevice.agent_token" @click="copyValue(agentDevice.agent_token, '已复制主机令牌')">
+              <Copy :size="13" aria-hidden="true" /> 复制
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="rotatingToken" @click="rotateToken(agentDevice)">
+              <RefreshCw :size="13" :class="{ spin: rotatingToken }" aria-hidden="true" /> {{ rotatingToken ? '重置中…' : '重置令牌' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <span>方式一：在 Windows PowerShell 中一键安装并设置开机自启</span>
+          <div class="code-box mono">{{ powershellOneLiner }}</div>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-primary btn-sm" @click="copyValue(powershellOneLiner, '已复制 PowerShell 一键安装命令')">
+              <Copy :size="13" aria-hidden="true" /> 复制安装命令
+            </button>
+            <a :href="adminApi.wolAgentInstallScriptURL(agentDevice.id, agentServerURL)" class="btn btn-secondary btn-sm">
+              <Download :size="13" aria-hidden="true" /> 下载 install.ps1
+            </a>
+            <a :href="adminApi.wolAgentDownloadURL()" class="btn btn-secondary btn-sm">
+              <Download :size="13" aria-hidden="true" /> 下载 .exe 程序
+            </a>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <span>方式二：手动放置同级配置文件 agent.json（下载上方 .exe 后双击前放入同目录）</span>
+          <div class="code-box mono">{{ agentJsonPreview }}</div>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-secondary btn-sm" @click="copyValue(agentJsonPreview, '已复制 agent.json 配置')">
+              <Copy :size="13" aria-hidden="true" /> 复制 agent.json
+            </button>
+            <span class="form-note">手动设置自启命令：<code>gatehome-agent-windows-amd64.exe -install</code></span>
+          </div>
+        </div>
+      </div>
+      <footer class="modal-footer">
+        <button type="button" class="btn btn-primary" @click="agentDialog?.close()">完成</button>
+      </footer>
+    </dialog>
 
     <!-- Add / Edit Device Dialog -->
     <dialog ref="editDialog" class="modal-dialog wol-dialog" aria-labelledby="wol-dialog-title">
       <div class="modal-header">
-        <h2 id="wol-dialog-title" class="modal-title">{{ editingId ? '编辑唤醒设备' : '添加唤醒设备' }}</h2>
+        <h2 id="wol-dialog-title" class="modal-title">{{ editingId ? '编辑主机' : '新增主机' }}</h2>
         <button type="button" class="close-modal-btn" aria-label="关闭" @click="editDialog?.close()">
           <X :size="18" />
         </button>
@@ -138,15 +492,15 @@
         <p v-if="formError" class="report-error" role="alert">{{ formError }}</p>
         <div class="form-row-2">
           <label class="form-group">
-            设备名称
-            <input v-model.trim="draft.name" name="name" class="form-input" required maxlength="100" placeholder="例如：主力 PVE / 书房台式机" />
+            主机名称
+            <input v-model.trim="draft.name" name="name" class="form-input" required maxlength="100" placeholder="例如：书房主力 PC / 主力 PVE" />
           </label>
           <label class="form-group">
             设备类型
             <select v-model="draft.icon" name="icon" class="form-select">
+              <option value="desktop">Windows 台式机 / PC</option>
               <option value="server">服务器 / PVE</option>
               <option value="nas">NAS 存储</option>
-              <option value="desktop">台式机 / PC</option>
               <option value="vm">工控机 / 其他</option>
             </select>
           </label>
@@ -165,12 +519,12 @@
 
         <div class="form-row-2">
           <label class="form-group">
-            局域网 IP（可选，用于在线状态探测）
-            <input v-model.trim="draft.ip" name="ip" class="form-input mono" maxlength="64" placeholder="例如：192.168.2.60" />
+            局域网 IP（可选，用于探活或标识）
+            <input v-model.trim="draft.ip" name="ip" class="form-input mono" maxlength="64" placeholder="例如：192.168.2.88" />
           </label>
           <label class="form-group">
             探测 TCP 端口（留空自动探测常用端口）
-            <input v-model.number="draft.probe_port" name="probe_port" type="number" class="form-input mono" min="0" max="65535" placeholder="例如：8006 / 22 / 3389" />
+            <input v-model.number="draft.probe_port" name="probe_port" type="number" class="form-input mono" min="0" max="65535" placeholder="例如：3389 / 8006 / 22" />
           </label>
         </div>
 
@@ -182,8 +536,22 @@
           <button type="button" class="preset-chip" @click="draft.probe_port = 0">自动</button>
         </div>
 
+        <div class="form-row-2">
+          <label class="form-group">
+            状态监控模式
+            <select v-model="draft.monitor_mode" name="monitor_mode" class="form-select">
+              <option value="agent">Windows 小软件自启汇报（硬件 + 精确在线时长）</option>
+              <option value="probe">TCP 端口无侵入探活（PVE / NAS 等适用）</option>
+            </select>
+          </label>
+          <label class="form-group">
+            Agent 上报周期（秒，10–300）
+            <input v-model.number="draft.report_interval" name="report_interval" type="number" class="form-input mono" min="10" max="300" />
+          </label>
+        </div>
+
         <label class="form-group">
-          关联反代服务（可选，唤醒上线后可直接打开）
+          关联反代服务（可选，在线后可直接打开）
           <select v-model="draft.route_id" name="route_id" class="form-select">
             <option value="">不关联</option>
             <option v-for="r in routeOptions" :key="r.id" :value="r.id">{{ r.label }}</option>
@@ -194,11 +562,16 @@
           备注（可选）
           <input v-model.trim="draft.notes" name="notes" class="form-input" maxlength="300" placeholder="例如：BIOS 已开启 Wake on PCI-E" />
         </label>
+
+        <label class="notify-row inline-check">
+          <span>开关机状态变化时推送告警通知</span>
+          <input v-model="draft.notify_power" type="checkbox" class="switch" />
+        </label>
       </form>
       <footer class="modal-footer">
         <button type="button" class="btn btn-secondary" :disabled="saving" @click="editDialog?.close()">取消</button>
         <button type="submit" form="wol-device-form" class="btn btn-primary" :disabled="saving">
-          {{ saving ? '保存中…' : '保存设备' }}
+          {{ saving ? '保存中…' : '保存主机' }}
         </button>
       </footer>
     </dialog>
@@ -253,11 +626,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { Cpu, Edit3, ExternalLink, HardDrive, Monitor, Plus, Power, Radar, RefreshCw, Server, Trash2, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Copy, Cpu, Download, Edit3, ExternalLink, HardDrive, Monitor, Plus, Power, Radar, RefreshCw, Server, Terminal, Trash2, X } from 'lucide-vue-next'
 import SpotlightCard from '@/components/SpotlightCard.vue'
 import ReportTableScroll from '@/components/ReportTableScroll.vue'
 import { adminApi } from '@/api/admin'
+import { copyText } from '@/api/clipboard'
 import { routeAccessURL } from '@/api/configuration'
 import { reportDate } from '@/api/reports'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
@@ -269,10 +643,16 @@ const { gatewayConfig, refreshConfig } = useGatewayStatus()
 const controller = new AbortController()
 
 const devices = ref([])
-const statuses = ref({})
+const telemetry = ref({})
 const error = ref('')
 const statusFilter = ref('all')
-const probing = ref(false)
+const refreshing = ref(false)
+const lastUpdatedAt = ref('')
+const activeHostId = ref('')
+const barRange = ref('7d')
+const togglingNotify = ref(false)
+
+const seriesVisible = reactive({ cpu: true, gpu: true, ram: true })
 
 const editDialog = ref(null)
 const editingId = ref('')
@@ -280,14 +660,22 @@ const saving = ref(false)
 const formError = ref('')
 const draft = reactive({
   name: '',
-  icon: 'server',
+  icon: 'desktop',
   mac: '',
   broadcast: '',
   ip: '',
   probe_port: 0,
   route_id: '',
-  notes: ''
+  notes: '',
+  monitor_mode: 'agent',
+  report_interval: 30,
+  notify_power: true
 })
+
+const agentDialog = ref(null)
+const agentDeviceId = ref('')
+const agentServerURL = ref(typeof window !== 'undefined' ? window.location.origin : 'https://192.168.1.1:18443')
+const rotatingToken = ref(false)
 
 const arpDialog = ref(null)
 const arpLoading = ref(false)
@@ -297,11 +685,12 @@ const neighbors = ref([])
 const waking = reactive({})
 const wakeElapsed = reactive({})
 const wakeTimers = new Map()
+let pollTimer = null
 
 const portPresets = [
+  { label: 'RDP', port: 3389 },
   { label: 'PVE', port: 8006 },
   { label: 'SSH', port: 22 },
-  { label: 'RDP', port: 3389 },
   { label: 'SMB', port: 445 },
   { label: 'HTTP', port: 80 }
 ]
@@ -317,6 +706,88 @@ const routeOptions = computed(() => {
   }))
 })
 
+function hostTele(id) {
+  return telemetry.value?.[id] || {}
+}
+
+function deviceState(device) {
+  if (waking[device.id]) return 'waking'
+  return hostTele(device.id)?.state || (device.ip ? 'offline' : 'unknown')
+}
+
+const filterTabs = computed(() => {
+  let online = 0
+  let offline = 0
+  for (const d of devices.value) {
+    const st = hostTele(d.id)?.state || (d.ip ? 'offline' : 'unknown')
+    if (st === 'online') online += 1
+    else if (st === 'offline') offline += 1
+  }
+  return [
+    { id: 'all', label: '全部主机', count: devices.value.length },
+    { id: 'online', label: '在线', count: online },
+    { id: 'offline', label: '离线', count: offline }
+  ]
+})
+
+const filteredDevices = computed(() => {
+  if (statusFilter.value === 'all') return devices.value
+  return devices.value.filter(d => {
+    const st = hostTele(d.id)?.state || (d.ip ? 'offline' : 'unknown')
+    return st === statusFilter.value
+  })
+})
+
+watch(filteredDevices, (list) => {
+  if (!list.length) {
+    activeHostId.value = ''
+    return
+  }
+  if (!list.some(d => d.id === activeHostId.value)) {
+    activeHostId.value = list[0].id
+  }
+}, { immediate: true })
+
+const activeDevice = computed(() => {
+  if (!filteredDevices.value.length) return null
+  return filteredDevices.value.find(d => d.id === activeHostId.value) || filteredDevices.value[0]
+})
+
+const activeTele = computed(() => (activeDevice.value ? hostTele(activeDevice.value.id) : {}))
+const activeState = computed(() => (activeDevice.value ? deviceState(activeDevice.value) : 'unknown'))
+
+const agentDevice = computed(() => devices.value.find(d => d.id === agentDeviceId.value) || null)
+
+const powershellOneLiner = computed(() => {
+  if (!agentDevice.value) return ''
+  const base = (agentServerURL.value || '').replace(/\/+$/, '')
+  const tok = agentDevice.value.agent_token || '<待生成>'
+  return `irm "${base}/api/agent/install.ps1?token=${encodeURIComponent(tok)}&server=${encodeURIComponent(base)}" | iex`
+})
+
+const agentJsonPreview = computed(() => {
+  if (!agentDevice.value) return ''
+  return JSON.stringify({
+    server: (agentServerURL.value || '').replace(/\/+$/, ''),
+    token: agentDevice.value.agent_token || '',
+    interval_seconds: Number(agentDevice.value.report_interval) || 30
+  }, null, 2)
+})
+
+const activeBars = computed(() => {
+  const t = activeTele.value
+  return barRange.value === '30d' ? (t.bars_30d || []) : (t.bars_7d || [])
+})
+
+const maxBarHours = computed(() => {
+  let m = 0.5
+  for (const b of activeBars.value) {
+    const h = Number(b.online_seconds || 0) / 3600
+    if (h > m) m = h
+  }
+  return m
+})
+
 function linkedURL(device) {
   if (!device.route_id || !gatewayConfig.value) return ''
   const route = gatewayConfig.value.routes?.find(r => r.id === device.route_id)
@@ -330,11 +801,6 @@ function iconFor(kind) {
   if (kind === 'desktop') return Monitor
   if (kind === 'vm') return Cpu
   return Server
-}
-
-function deviceState(device) {
-  if (waking[device.id]) return 'waking'
-  return statuses.value[device.id]?.state || (device.ip ? 'offline' : 'unknown')
 }
 
 function badgeClassFor(device) {
@@ -353,25 +819,132 @@ function statusLabelFor(device) {
   return '未配置探测'
 }
 
-const filterTabs = computed(() => {
-  let online = 0
-  let offline = 0
-  for (const d of devices.value) {
-    const st = statuses.value[d.id]?.state
-    if (st === 'online') online += 1
-    else if (st === 'offline') offline += 1
+function hostTabSummary(dev) {
+  const t = hostTele(dev.id)
+  if (t.state === 'online' && t.source === 'agent') {
+    return `CPU ${fmtPct(t.cpu?.usage)}% · 今日 ${formatDuration(t.today_online_sec)}`
   }
-  return [
-    { id: 'all', label: '全部设备', count: devices.value.length },
-    { id: 'online', label: '在线', count: online },
-    { id: 'offline', label: '离线', count: offline }
-  ]
-})
+  if (t.state === 'online') {
+    return `今日 ${formatDuration(t.today_online_sec)}`
+  }
+  return dev.monitor_mode === 'agent' ? 'Agent 离线' : 'TCP 探测'
+}
 
-const filteredDevices = computed(() => {
-  if (statusFilter.value === 'all') return devices.value
-  return devices.value.filter(d => statuses.value[d.id]?.state === statusFilter.value)
-})
+function hasAgentMetrics(tele) {
+  if (!tele) return false
+  return tele.source === 'agent' || Boolean(tele.cpu?.model || tele.ram?.total_gb || tele.samples?.length)
+}
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (h >= 24) {
+    const d = Math.floor(h / 24)
+    return `${d}天 ${String(h % 24).padStart(2, '0')}h`
+  }
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`
+  if (m > 0) return `${m}m`
+  return s > 0 ? `${s}s` : '0m'
+}
+
+function formatHoursTotal(sec) {
+  const h = (Number(sec) || 0) / 3600
+  return `${h.toFixed(1)}h`
+}
+
+function formatAvgHours(sec) {
+  const avg = ((Number(sec) || 0) / 3600) / 7
+  return `${avg.toFixed(1)}h / 天`
+}
+
+function formatShortTime(iso) {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
+}
+
+function statusChannelHeadline(dev, tele) {
+  if (tele.source === 'agent') {
+    return tele.heartbeat_ago_sec >= 0 ? `${tele.heartbeat_ago_sec}s 前上报` : 'Agent 等待上线'
+  }
+  if (tele.state === 'online' && tele.probe_latency_ms) {
+    return `${tele.probe_latency_ms} ms`
+  }
+  return dev.ip ? 'TCP 端口探测' : '仅发 WOL 包'
+}
+
+function statusChannelSub(dev, tele) {
+  if (tele.source === 'agent') {
+    return `周期 ${dev.report_interval || 30}s · 开机自启`
+  }
+  if (dev.ip) {
+    const port = tele.probe_port || dev.probe_port
+    return port ? `${dev.ip}:${port}` : `${dev.ip} 自动端口`
+  }
+  return '可点击右侧配置 Windows 小软件'
+}
+
+function fmtPct(v) {
+  const n = Number(v) || 0
+  return Math.round(n * 10) / 10
+}
+
+function fmtRate(v) {
+  const n = Number(v) || 0
+  return n.toFixed(1)
+}
+
+function pctWidth(v) {
+  const n = Math.min(100, Math.max(0, Number(v) || 0))
+  return `${n}%`
+}
+
+function usageTone(v) {
+  const n = Number(v) || 0
+  if (n >= 85) return 'warn'
+  if (n >= 65) return 'orange'
+  return ''
+}
+
+function sparkPoints(samples, key) {
+  const list = samples || []
+  if (list.length < 2) return ''
+  const w = 600
+  const h = 112
+  const padY = 6
+  return list.map((pt, i) => {
+    const x = (i / (list.length - 1)) * w
+    const val = Math.min(100, Math.max(0, Number(pt[key]) || 0))
+    const y = h - padY - (val / 100) * (h - padY * 2)
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+}
+
+function barHeightPct(bar) {
+  const hours = (Number(bar.online_seconds) || 0) / 3600
+  if (hours <= 0) return '3%'
+  const pct = Math.max(6, Math.min(100, (hours / maxBarHours.value) * 100))
+  return `${pct.toFixed(1)}%`
+}
+
+function barValueLabel(bar) {
+  const sec = Number(bar.online_seconds) || 0
+  if (sec <= 0) return '0'
+  if (sec < 360) return `${Math.max(1, Math.round(sec / 60))}m`
+  return `${(sec / 3600).toFixed(1)}h`
+}
+
+function barLabelText(bar) {
+  if (barRange.value === '7d') return bar.label
+  const parts = String(bar.date || '').split('-')
+  return parts[2] || bar.label
+}
 
 async function loadDevices() {
   error.value = ''
@@ -381,26 +954,28 @@ async function loadDevices() {
       refreshConfig().catch(() => {})
     ])
     devices.value = Array.isArray(res.devices) ? res.devices : []
-    if (devices.value.length) await refreshStatuses()
+    if (devices.value.length) await refreshTelemetry(false)
   } catch (err) {
     if (!controller.signal.aborted && err.status !== 401) {
-      error.value = err.message || '加载局域网唤醒设备失败'
+      error.value = err.message || '加载局域网主机列表失败'
     }
   }
 }
 
-async function refreshStatuses() {
-  if (probing.value || !devices.value.length) return
-  probing.value = true
+async function refreshTelemetry(showToastOnError = true) {
+  if (refreshing.value || !devices.value.length) return
+  refreshing.value = true
   try {
-    const res = await adminApi.wolStatus(controller.signal)
-    statuses.value = res.statuses || {}
+    const res = await adminApi.wolHostsTelemetry(controller.signal)
+    telemetry.value = res.hosts || {}
+    const now = new Date()
+    lastUpdatedAt.value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
   } catch (err) {
-    if (!controller.signal.aborted && err.status !== 401) {
-      toast.error(err.message || '探测设备状态失败')
+    if (!controller.signal.aborted && err.status !== 401 && showToastOnError) {
+      toast.error(err.message || '刷新主机状态失败')
     }
   } finally {
-    probing.value = false
+    refreshing.value = false
   }
 }
 
@@ -408,13 +983,16 @@ function openDevice(device = null) {
   formError.value = ''
   editingId.value = device?.id || ''
   draft.name = device?.name || ''
-  draft.icon = device?.icon || 'server'
+  draft.icon = device?.icon || 'desktop'
   draft.mac = device?.mac || ''
   draft.broadcast = device?.broadcast || ''
   draft.ip = device?.ip || ''
   draft.probe_port = Number(device?.probe_port || 0)
   draft.route_id = device?.route_id || ''
   draft.notes = device?.notes || ''
+  draft.monitor_mode = device?.monitor_mode || 'agent'
+  draft.report_interval = Number(device?.report_interval || 30)
+  draft.notify_power = Boolean(device ? device.notify_power : true)
   editDialog.value?.showModal()
 }
 
@@ -431,15 +1009,19 @@ async function saveDevice() {
       ip: draft.ip,
       probe_port: Number(draft.probe_port) || 0,
       route_id: draft.route_id,
-      notes: draft.notes
+      notes: draft.notes,
+      monitor_mode: draft.monitor_mode,
+      report_interval: Number(draft.report_interval) || 30,
+      notify_power: Boolean(draft.notify_power)
     }
     const res = editingId.value
       ? await adminApi.updateWOLDevice(editingId.value, payload)
       : await adminApi.createWOLDevice(payload)
     devices.value = Array.isArray(res.devices) ? res.devices : devices.value
+    if (res.device?.id) activeHostId.value = res.device.id
     editDialog.value?.close()
-    toast.success(editingId.value ? '唤醒设备已更新' : '唤醒设备已添加')
-    await refreshStatuses()
+    toast.success(editingId.value ? '主机配置已更新' : '主机已添加')
+    await refreshTelemetry(false)
   } catch (err) {
     formError.value = err.message || '保存失败'
   } finally {
@@ -447,12 +1029,29 @@ async function saveDevice() {
   }
 }
 
+async function togglePowerNotify(device, enabled) {
+  if (togglingNotify.value) return
+  togglingNotify.value = true
+  try {
+    const res = await adminApi.updateWOLDevice(device.id, {
+      ...device,
+      notify_power: enabled
+    })
+    devices.value = Array.isArray(res.devices) ? res.devices : devices.value
+    toast.success(enabled ? '已开启开关机推送通知' : '已关闭开关机推送通知')
+  } catch (err) {
+    toast.error(err.message || '更新通知设置失败')
+  } finally {
+    togglingNotify.value = false
+  }
+}
+
 async function removeDevice(device) {
-  if (!confirm(`确定删除唤醒设备「${device.name}」？`)) return
+  if (!confirm(`确定删除主机「${device.name}」？`)) return
   try {
     const res = await adminApi.deleteWOLDevice(device.id)
     devices.value = Array.isArray(res.devices) ? res.devices : []
-    toast.success('唤醒设备已删除')
+    toast.success('主机已删除')
   } catch (err) {
     toast.error(err.message || '删除失败')
   }
@@ -476,15 +1075,15 @@ async function wakeDevice(device) {
     const res = await adminApi.wakeWOLDevice(device.id)
     if (res.last_woken_at) device.last_woken_at = res.last_woken_at
     toast.success(res.message || `已向 ${device.mac} 发送唤醒魔术包`)
-    if (!device.ip) {
+    if (!device.ip && device.monitor_mode !== 'agent') {
       waking[device.id] = false
       return
     }
     const started = Date.now()
     const timer = setInterval(async () => {
       wakeElapsed[device.id] = Math.round((Date.now() - started) / 1000)
-      await refreshStatuses()
-      if (statuses.value[device.id]?.state === 'online') {
+      await refreshTelemetry(false)
+      if (hostTele(device.id)?.state === 'online') {
         stopWakePoll(device.id)
         toast.success(`「${device.name}」已唤醒上线！`)
         return
@@ -497,6 +1096,37 @@ async function wakeDevice(device) {
   } catch (err) {
     stopWakePoll(device.id)
     toast.error(err.message || '唤醒包发送失败')
+  }
+}
+
+async function openAgentModal(device) {
+  agentDeviceId.value = device.id
+  agentDialog.value?.showModal()
+  if (!device.agent_token) {
+    await rotateToken(device, true)
+  }
+}
+
+async function rotateToken(device, silent = false) {
+  if (rotatingToken.value) return
+  rotatingToken.value = true
+  try {
+    const res = await adminApi.rotateWOLAgentToken(device.id)
+    if (Array.isArray(res.devices)) devices.value = res.devices
+    if (!silent) toast.success('已生成新的 Agent 通讯令牌')
+  } catch (err) {
+    toast.error(err.message || '生成令牌失败')
+  } finally {
+    rotatingToken.value = false
+  }
+}
+
+async function copyValue(text, message) {
+  try {
+    await copyText(text)
+    toast.success(message)
+  } catch {
+    toast.error('复制失败，请手动选中复制')
   }
 }
 
@@ -524,15 +1154,27 @@ function importNeighbor(n) {
   arpDialog.value?.close()
   openDevice({
     name: `主机 ${n.ip}`,
-    icon: 'server',
+    icon: 'desktop',
     mac: n.mac,
     ip: n.ip,
-    probe_port: 0
+    probe_port: 0,
+    monitor_mode: 'probe',
+    report_interval: 30,
+    notify_power: true
   })
 }
 
-onMounted(loadDevices)
+onMounted(async () => {
+  await loadDevices()
+  pollTimer = setInterval(() => {
+    if (!controller.signal.aborted && devices.value.length) {
+      refreshTelemetry(false)
+    }
+  }, 10000)
+})
+
 onBeforeUnmount(() => {
+  if (pollTimer) clearInterval(pollTimer)
   for (const timer of wakeTimers.values()) clearInterval(timer)
   wakeTimers.clear()
   controller.abort()
@@ -540,8 +1182,12 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.wol-page,
-.wol-card { min-width: 0; }
+.wol-page {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
 .wol-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .wol-toolbar {
   display: flex;
@@ -551,6 +1197,8 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .wol-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.wol-toolbar-right { display: flex; align-items: center; gap: 10px; }
+.refresh-hint { font-size: 12px; color: var(--muted); }
 .wol-filter-pill {
   display: inline-flex;
   align-items: center;
@@ -571,28 +1219,78 @@ onBeforeUnmount(() => {
   color: var(--brand-light);
   font-weight: 600;
 }
-.wol-grid {
+
+/* Host Switcher */
+.host-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
 }
-.wol-card :deep(.card-inner) {
+.host-tab {
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  cursor: pointer;
   display: grid;
-  gap: 14px;
-  height: 100%;
-  align-content: start;
+  gap: 6px;
+  font: inherit;
+  min-width: 0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.wol-card-head {
+.host-tab:hover { border-color: var(--card-border-hover); }
+.host-tab.active {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.35), var(--shadow-card);
+}
+.host-tab-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.host-tab-name { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 13.5px; min-width: 0; }
+.host-name-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host-tab-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--faint); }
+.status-dot.dot-online { background: var(--ok); box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
+.status-dot.dot-waking { background: var(--brand); box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.22); }
+.status-dot.dot-offline { background: var(--warn); }
+
+/* KPI Grid */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.kpi-card :deep(.card-inner) { display: grid; gap: 5px; }
+.kpi-label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
+.kpi-val { font-size: 22px; font-weight: 700; font-family: var(--mono); color: var(--ink); letter-spacing: -0.02em; }
+.kpi-val.kpi-val-sm { font-size: 18px; }
+.kpi-val.ok { color: var(--ok); }
+.kpi-val.warn { color: var(--warn); }
+.kpi-sub { font-size: 11.5px; color: var(--muted); }
+
+/* Hero Panel */
+.hero-panel :deep(.card-inner) { display: grid; gap: 14px; }
+.hero-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
 }
-.wol-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hero-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.hero-title-col { min-width: 0; }
+.hero-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hero-title h2 { margin: 0; font-size: 16.5px; color: var(--ink); }
+.hero-specs { margin-top: 5px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
 .wol-icon-box {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -603,46 +1301,182 @@ onBeforeUnmount(() => {
 .wol-icon-box.tone-online { background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.35); color: var(--ok); }
 .wol-icon-box.tone-waking { background: rgba(99, 102, 241, 0.14); border-color: var(--brand); color: var(--brand-light); }
 .wol-icon-box.tone-offline { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: var(--warn); }
-.wol-name-col { min-width: 0; }
-.wol-name-col h2 { margin: 0; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
-.wol-mac { font-size: 12px; color: var(--muted); }
-.wol-meta {
-  margin: 0;
-  padding: 10px 12px;
+
+/* Hardware Cards */
+.hw-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.hw-box {
+  padding: 13px 14px;
   border-radius: var(--radius-sm);
   background: var(--strip-bg);
   border: 1px solid var(--line);
   display: grid;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 9px;
+  min-width: 0;
 }
-.wol-meta > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: baseline;
-}
-.wol-meta dt { color: var(--muted); flex-shrink: 0; }
-.wol-meta dd { margin: 0; min-width: 0; text-align: right; color: var(--ink); overflow-wrap: anywhere; }
-.latency-chip {
-  margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(16, 185, 129, 0.14);
-  color: var(--ok);
-  font-size: 11px;
-}
-.muted-val { color: var(--muted); }
-.wol-card-actions {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+.hw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.hw-name { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: 0.02em; }
+.hw-model { font-size: 13px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.hw-big { font-size: 18px; font-weight: 700; color: var(--ink); }
+.meter-bar { height: 7px; border-radius: 99px; background: rgba(148, 163, 184, 0.18); overflow: hidden; }
+.meter-fill { height: 100%; border-radius: 99px; background: var(--brand-gradient); transition: width 0.25s ease; }
+.meter-fill.ok { background: linear-gradient(90deg, #10b981, #34d399); }
+.meter-fill.orange { background: linear-gradient(90deg, #f97316, #fb923c); }
+.meter-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.hw-facts { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--muted); }
+.disk-rows { display: grid; gap: 7px; }
+.disk-row { display: grid; gap: 4px; font-size: 11.5px; }
+.disk-row-top { display: flex; justify-content: space-between; gap: 8px; font-family: var(--mono); color: var(--ink-secondary); }
+
+/* Sparkline */
+.spark-box {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+  display: grid;
   gap: 8px;
 }
-.wol-wake-btn { flex: 1 1 auto; justify-content: center; }
-.wol-edit-group { display: flex; gap: 4px; margin-left: auto; }
-.text-bad { color: var(--bad) !important; }
+.spark-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: var(--ink); }
+.spark-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+.spark-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.spark-pill.off { opacity: 0.42; }
+.dot-sm { width: 8px; height: 8px; border-radius: 50%; }
+.spark-svg { width: 100%; height: 116px; display: block; }
+.spark-grid-line { stroke: var(--line); stroke-dasharray: 4 4; stroke-width: 1; }
+
+/* Probe Fallback Banner */
+.fallback-banner {
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed rgba(99, 102, 241, 0.35);
+  background: rgba(99, 102, 241, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.fallback-banner h3 { margin: 0 0 4px; font-size: 14px; color: var(--ink); }
+.fallback-banner p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+/* Bottom Split */
+.split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 14px;
+}
+.sec-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.sec-head h3 { margin: 0; font-size: 14.5px; color: var(--ink); }
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+}
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.seg button.active { background: var(--brand); color: #fff; }
+
+.bar-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 184px;
+  padding: 14px 8px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+}
+.bar-chart.compact { gap: 2px; }
+.bar-col { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.bar-track { width: 100%; max-width: 24px; flex: 1; display: flex; align-items: flex-end; }
+.bar-pill { width: 100%; border-radius: 5px 5px 2px 2px; background: var(--brand-gradient); transition: height 0.25s ease; }
+.bar-val { font-size: 10px; font-family: var(--mono); color: var(--ink-secondary); white-space: nowrap; }
+.bar-lbl { font-size: 10px; font-family: var(--mono); color: var(--muted); white-space: nowrap; }
+
+.timeline { display: grid; gap: 8px; }
+.tl-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.tl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.tl-dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22); }
+.tl-time { font-family: var(--mono); font-weight: 600; color: var(--ink); }
+.tl-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.tl-dur { font-family: var(--mono); font-weight: 600; color: var(--brand-light); white-space: nowrap; }
+
+.notify-row {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+.notify-row.inline-check { margin-top: 4px; }
+.switch {
+  appearance: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.35);
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s;
+}
+.switch:checked { background: var(--brand); }
+.switch:checked::after { transform: translateX(16px); }
+
+/* Modals & Helpers */
 .wol-empty :deep(.card-inner) {
   display: grid;
   justify-items: center;
@@ -653,8 +1487,37 @@ onBeforeUnmount(() => {
 .empty-icon { color: var(--faint); }
 .empty-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
 .wol-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.wol-dialog { width: min(580px, 94vw); }
+.wol-dialog { width: min(600px, 94vw); }
+.agent-dialog { width: min(680px, 94vw); }
 .arp-dialog { width: min(640px, 94vw); }
+
+.token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+}
+.token-meta { display: grid; gap: 3px; min-width: 0; }
+.token-label { font-size: 11.5px; color: var(--muted); }
+.token-val { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+.token-actions, .inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.code-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .port-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .preset-label { font-size: 12px; color: var(--muted); }
 .preset-chip {
@@ -667,15 +1530,23 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .preset-chip:hover { border-color: var(--brand); color: var(--ink); }
+.muted-val { color: var(--muted); }
+.text-bad { color: var(--bad) !important; }
 .mono { font-family: var(--mono); }
 .spin { animation: wol-spin 1s linear infinite; }
 @keyframes wol-spin { to { transform: rotate(360deg); } }
 
+@media (max-width: 1020px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hw-grid, .split-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 640px) {
   .wol-header-actions { width: 100%; }
   .wol-header-actions .btn { flex: 1 1 calc(50% - 4px); min-height: 44px; justify-content: center; }
-  .wol-toolbar .btn { width: 100%; min-height: 44px; justify-content: center; }
-  .wol-filter-pill { min-height: 40px; }
-  .wol-card-actions .btn { min-height: 44px; }
+  .wol-toolbar .btn { min-height: 40px; }
+  .kpi-grid { grid-template-columns: minmax(0, 1fr); }
+  .hero-actions { width: 100%; }
+  .hero-actions .btn { min-height: 42px; }
 }
 </style>
