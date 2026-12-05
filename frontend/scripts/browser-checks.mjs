@@ -1895,7 +1895,7 @@ try {
   const sidebarNav = page.getByRole('navigation', { name: '主导航' })
   assert.equal(await sidebarNav.locator('.nav-section-title').count(), 0, 'collapsible group titles must be removed')
   assert.equal(await sidebarNav.locator('.nav-divider').count(), 3, 'flat sidebar must render 3 lightweight dividers')
-  assert.equal(await sidebarNav.getByRole('link').count(), 10, 'flat sidebar must contain 10 links')
+  assert.equal(await sidebarNav.getByRole('link').count(), 11, 'flat sidebar must contain 11 links')
   await route('settings/security')
   assert.equal(await sidebarNav.getByRole('link', { name: '系统设置', exact: true }).getAttribute('aria-current'), 'location')
   await page.reload()
@@ -1919,7 +1919,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('.app-sidebar').classList.contains('mobile-open'))
   await page.setViewportSize({ width: 390, height: 900 })
   assert.equal(await sidebarTrigger.getAttribute('aria-expanded'), 'false')
-  console.log('PASS flat sidebar navigation: 10 links, 3 dividers, aria-current page/location, aliases, Escape and resize')
+  console.log('PASS flat sidebar navigation: 11 links, 3 dividers, aria-current page/location, aliases, Escape and resize')
 
   for (const width of [1440, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
@@ -1936,7 +1936,7 @@ try {
       }
       assert.equal(await navigation.locator('.nav-section-title').count(), 0)
       assert.equal(await navigation.locator('.nav-divider').count(), 3)
-      assert.equal(await navigation.getByRole('link').count(), 10)
+      assert.equal(await navigation.getByRole('link').count(), 11)
       if (width < 1024)
         assert.ok(await navigation.locator('.nav-link').evaluateAll(controls => controls.every(control => control.getBoundingClientRect().height >= 44)))
       if (theme === 'light') await page.waitForFunction(() => {
@@ -1963,7 +1963,7 @@ try {
       }
     }
   }
-  console.log('PASS sidebar: both themes, flat 10 links with 3 dividers and 44px mobile targets from 320px to 1440px')
+  console.log('PASS sidebar: both themes, flat 11 links with 3 dividers and 44px mobile targets from 320px to 1440px')
 
   await page.setViewportSize({ width: 1440, height: 1000 })
   const wireGuardSocket = createSocket('udp4')
