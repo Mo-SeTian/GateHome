@@ -153,15 +153,22 @@ onMounted(load)
 </script>
 
 <style scoped>
-.endpoint-panel { max-width: 820px; }
+.endpoint-panel { width: 100%; }
 .endpoint-toolbar, .endpoint-list, .model-catalog, .form-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .endpoint-toolbar { justify-content: space-between; margin-bottom: 12px; }
 .endpoint-list { margin-bottom: 14px; }
 .endpoint-list [aria-pressed="true"] { border-color: var(--brand); color: var(--ink); }
-.endpoint-form { display: grid; gap: 14px; margin: 18px 0 0; border: 0; padding: 0; min-inline-size: 0; }
+.endpoint-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin: 18px 0 0; border: 0; padding: 0; min-inline-size: 0; }
 .endpoint-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; min-width: 0; }
-.endpoint-form .endpoint-check { display: flex; align-items: center; font-weight: 400; }
+.endpoint-form .endpoint-check { display: flex; align-items: center; font-weight: 400; grid-column: 1 / -1; }
+.endpoint-form .model-catalog,
+.endpoint-form .report-note,
+.endpoint-form .report-error,
+.endpoint-form .form-actions { grid-column: 1 / -1; }
 .model-catalog { align-items: end; }
 .model-catalog label { flex: 1 1 220px; }
 .form-actions { justify-content: flex-end; }
+@media (max-width: 760px) {
+  .endpoint-form { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

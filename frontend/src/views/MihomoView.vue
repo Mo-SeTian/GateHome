@@ -2765,10 +2765,27 @@ onBeforeUnmount(() => {
 
 .mihomo-tabs-wrap {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   padding-bottom: 2px;
   width: 100%;
   min-width: 0;
   max-width: 100%;
+}
+
+.mihomo-tabs-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .mihomo-tabs-wrap {
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 32px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 32px), transparent 100%);
+  }
+
+  .mihomo-tabs {
+    padding-right: 28px;
+  }
 }
 
 .mihomo-tabs {

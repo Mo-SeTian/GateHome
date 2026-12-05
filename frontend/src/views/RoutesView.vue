@@ -1492,7 +1492,7 @@ onUnmounted(() => {
 /* Grid */
 .routes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 295px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 336px), 1fr));
   gap: 16px;
 }
 .route-card {
@@ -1574,7 +1574,8 @@ onUnmounted(() => {
 .latency-indicator { display: flex; align-items: center; gap: 4px; font-size: 11.5px; }
 .latency-val { color: var(--ok); font-family: var(--mono); font-weight: 600; }
 .latency-val.zero { color: var(--faint); }
-.action-btn-group { display: flex; gap: 4px; }
+.action-btn-group { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px 4px; margin-inline-start: auto; }
+.card-actions .btn-sm { padding: 4px 7px; }
 .text-bad { color: var(--bad) !important; }
 .text-warn { color: var(--warn) !important; }
 

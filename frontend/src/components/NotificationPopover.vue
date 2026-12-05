@@ -183,9 +183,9 @@ body.theme-light .notification-popover {
 }
 
 .popover-list {
-  max-height: min(360px, 60dvh);
+  max-height: min(440px, 65dvh);
   overflow-y: auto;
-  padding: 10px;
+  padding: 10px 10px 14px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;

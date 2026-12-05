@@ -1386,6 +1386,12 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (max-width: 480px) {
+  .kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 420px) {
   .config-grid {
     grid-template-columns: minmax(0, 1fr);

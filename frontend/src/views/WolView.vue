@@ -289,10 +289,10 @@
                 </button>
               </div>
             </div>
-            <svg v-if="(activeTele.samples?.length || 0) >= 2" viewBox="0 0 600 120" class="spark-svg" role="img" aria-label="CPU GPU 内存占用趋势图">
-              <line x1="0" y1="30" x2="600" y2="30" class="spark-grid-line" />
-              <line x1="0" y1="60" x2="600" y2="60" class="spark-grid-line" />
-              <line x1="0" y1="90" x2="600" y2="90" class="spark-grid-line" />
+            <svg v-if="(activeTele.samples?.length || 0) >= 2" viewBox="0 0 600 120" preserveAspectRatio="none" class="spark-svg" role="img" aria-label="CPU GPU 内存占用趋势图">
+              <line x1="0" y1="30" x2="600" y2="30" class="spark-grid-line" vector-effect="non-scaling-stroke" />
+              <line x1="0" y1="60" x2="600" y2="60" class="spark-grid-line" vector-effect="non-scaling-stroke" />
+              <line x1="0" y1="90" x2="600" y2="90" class="spark-grid-line" vector-effect="non-scaling-stroke" />
               <polyline
                 v-if="seriesVisible.cpu"
                 :points="sparkPoints(activeTele.samples, 'cpu')"
@@ -301,6 +301,7 @@
                 stroke-width="2.4"
                 stroke-linecap="round"
                 stroke-linejoin="round"
+                vector-effect="non-scaling-stroke"
               />
               <polyline
                 v-if="seriesVisible.gpu"
@@ -310,6 +311,7 @@
                 stroke-width="2.2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
+                vector-effect="non-scaling-stroke"
               />
               <polyline
                 v-if="seriesVisible.ram"
@@ -319,6 +321,7 @@
                 stroke-width="2.2"
                 stroke-linecap="round"
                 stroke-linejoin="round"
+                vector-effect="non-scaling-stroke"
               />
             </svg>
             <p v-else class="form-note">已记录 {{ activeTele.samples?.length || 0 }} 个采样点，收到 2 次以上心跳后自动绘制实时折线图。</p>

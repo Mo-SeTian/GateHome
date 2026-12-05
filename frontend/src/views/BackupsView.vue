@@ -175,19 +175,18 @@
               <button class="btn btn-primary" type="submit">
                 {{ busy === 'save' ? '保存中…' : '保存 WebDAV 设置' }}
               </button>
+              <button
+                class="btn btn-secondary"
+                type="button"
+                :disabled="!!busy || remote?.busy || !remote?.config.url || !capacity?.can_proceed"
+                @click="runRemote"
+              >
+                立即远程备份
+              </button>
             </div>
           </div>
         </fieldset>
       </form>
-      <div class="report-actions">
-        <button
-          class="btn btn-secondary"
-          :disabled="!!busy || remote?.busy || !remote?.config.url || !capacity?.can_proceed"
-          @click="runRemote"
-        >
-          立即远程备份
-        </button>
-      </div>
       <p class="report-note" role="status">
         最近尝试：{{ reportDate(remote.last_attempt) }} · 最近成功：{{ reportDate(remote.last_success)
         }}<br />下次计划：{{ reportDate(remote.next_run) }} · {{ remote.config.timezone }}<br />最近文件：{{
