@@ -1,0 +1,319 @@
+package gateway
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+func (a *Admin) dockerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/docker/status", a.requireAuth(a.handleDockerStatus))
+	mux.HandleFunc("GET /api/docker/config", a.requireAuth(a.handleDockerGetConfig))
+	mux.HandleFunc("PUT /api/docker/config", a.requireAuth(a.handleDockerPutConfig))
+	mux.HandleFunc("POST /api/docker/test", a.requireAuth(a.handleDockerTest))
+
+	mux.HandleFunc("GET /api/docker/containers", a.requireAuth(a.handleDockerListContainers))
+	mux.HandleFunc("POST /api/docker/containers", a.requireAuth(a.handleDockerCreateContainer))
+	mux.HandleFunc("GET /api/docker/containers/{id}", a.requireAuth(a.handleDockerInspectContainer))
+	mux.HandleFunc("POST /api/docker/containers/{id}/start", a.requireAuth(a.handleDockerContainerAction("start")))
+	mux.HandleFunc("POST /api/docker/containers/{id}/stop", a.requireAuth(a.handleDockerContainerAction("stop")))
+	mux.HandleFunc("POST /api/docker/containers/{id}/restart", a.requireAuth(a.handleDockerContainerAction("restart")))
+	mux.HandleFunc("POST /api/docker/containers/{id}/recreate", a.requireAuth(a.handleDockerRecreateContainer))
+	mux.HandleFunc("DELETE /api/docker/containers/{id}", a.requireAuth(a.handleDockerContainerAction("remove")))
+	mux.HandleFunc("GET /api/docker/containers/{id}/logs", a.requireAuth(a.handleDockerContainerLogs))
+
+	mux.HandleFunc("GET /api/docker/compose", a.requireAuth(a.handleDockerListCompose))
+	mux.HandleFunc("POST /api/docker/compose", a.requireAuth(a.handleDockerSaveCompose))
+	mux.HandleFunc("GET /api/docker/compose/file", a.requireAuth(a.handleDockerReadComposeFile))
+	mux.HandleFunc("PUT /api/docker/compose/file", a.requireAuth(a.handleDockerSaveCompose))
+	mux.HandleFunc("POST /api/docker/compose/validate", a.requireAuth(a.handleDockerValidateCompose))
+
+	mux.HandleFunc("GET /api/docker/images", a.requireAuth(a.handleDockerListImages))
+	mux.HandleFunc("POST /api/docker/images/pull", a.requireAuth(a.handleDockerPullImage))
+	mux.HandleFunc("POST /api/docker/images/prune", a.requireAuth(a.handleDockerPruneImages))
+	mux.HandleFunc("DELETE /api/docker/images/{id}", a.requireAuth(a.handleDockerRemoveImage))
+
+	mux.HandleFunc("GET /api/docker/networks", a.requireAuth(a.handleDockerListNetworks))
+	mux.HandleFunc("POST /api/docker/networks", a.requireAuth(a.handleDockerCreateNetwork))
+	mux.HandleFunc("DELETE /api/docker/networks/{id}", a.requireAuth(a.handleDockerRemoveNetwork))
+
+	mux.HandleFunc("GET /api/docker/volumes", a.requireAuth(a.handleDockerListVolumes))
+	mux.HandleFunc("DELETE /api/docker/volumes/{name}", a.requireAuth(a.handleDockerRemoveVolume))
+
+	mux.HandleFunc("POST /api/docker/host/install", a.requireAuth(a.handleDockerHostInstall))
+	mux.HandleFunc("GET /api/docker/host/install/status", a.requireAuth(a.handleDockerHostInstallStatus))
+}
+
+func (a *Admin) handleDockerStatus(w http.ResponseWriter, r *http.Request) {
+	jsonResponse(w, 200, a.docker.Status(r.Context(), ""))
+}
+
+func (a *Admin) handleDockerGetConfig(w http.ResponseWriter, r *http.Request) {
+	jsonResponse(w, 200, a.docker.GetConfig())
+}
+
+func (a *Admin) handleDockerPutConfig(w http.ResponseWriter, r *http.Request) {
+	var cfg DockerConfig
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		apiError(w, 400, "无效的 Docker 配置 JSON")
+		return
+	}
+	saved, err := a.docker.SaveConfig(cfg)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, saved)
+}
+
+func (a *Admin) handleDockerTest(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Endpoint string `json:"endpoint"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	jsonResponse(w, 200, a.docker.Status(r.Context(), body.Endpoint))
+}
+
+func (a *Admin) handleDockerListContainers(w http.ResponseWriter, r *http.Request) {
+	list, err := a.docker.ListContainers(r.Context())
+	if err != nil {
+		apiError(w, 502, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"items": list})
+}
+
+func (a *Admin) handleDockerInspectContainer(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	detail, err := a.docker.InspectContainer(r.Context(), id)
+	if err != nil {
+		apiError(w, 502, err.Error())
+		return
+	}
+	jsonResponse(w, 200, detail)
+}
+
+func (a *Admin) handleDockerCreateContainer(w http.ResponseWriter, r *http.Request) {
+	var req DockerContainerCreateReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apiError(w, 400, "无效的容器创建参数")
+		return
+	}
+	id, err := a.docker.CreateContainer(r.Context(), req)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"id": id, "ok": true})
+}
+
+func (a *Admin) handleDockerRecreateContainer(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req DockerContainerCreateReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apiError(w, 400, "无效的容器重建参数")
+		return
+	}
+	newID, err := a.docker.RecreateContainer(r.Context(), id, req)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"id": newID, "ok": true})
+}
+
+func (a *Admin) handleDockerContainerAction(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimSpace(r.PathValue("id"))
+		if id == "" {
+			apiError(w, 400, "缺少容器 ID")
+			return
+		}
+		if err := a.docker.ContainerAction(r.Context(), id, action); err != nil {
+			apiError(w, 400, err.Error())
+			return
+		}
+		jsonResponse(w, 200, map[string]any{"ok": true})
+	}
+}
+
+func (a *Admin) handleDockerContainerLogs(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	tail := 200
+	if v := r.URL.Query().Get("tail"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			tail = n
+		}
+	}
+	logs, err := a.docker.ContainerLogs(r.Context(), id, tail)
+	if err != nil {
+		apiError(w, 502, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"logs": logs})
+}
+
+func (a *Admin) handleDockerListCompose(w http.ResponseWriter, r *http.Request) {
+	list, err := a.docker.ListComposeStacks(r.Context())
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"items": list})
+}
+
+func (a *Admin) handleDockerReadComposeFile(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	file, err := a.docker.ReadComposeFile(path)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, file)
+}
+
+func (a *Admin) handleDockerSaveCompose(w http.ResponseWriter, r *http.Request) {
+	var req DockerComposeSaveReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apiError(w, 400, "无效的 Compose 配置请求")
+		return
+	}
+	file, msg, err := a.docker.SaveComposeStack(r.Context(), req)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"file": file, "message": msg, "ok": true})
+}
+
+func (a *Admin) handleDockerValidateCompose(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		YAML string `json:"yaml"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		apiError(w, 400, "无效的请求体")
+		return
+	}
+	doc, err := ValidateComposeYAML(body.YAML)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	services := make([]string, 0, len(doc.Services))
+	for k := range doc.Services {
+		services = append(services, k)
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true, "services": services})
+}
+
+func (a *Admin) handleDockerListImages(w http.ResponseWriter, r *http.Request) {
+	items, err := a.docker.ListImages(r.Context())
+	if err != nil {
+		apiError(w, 502, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"items": items})
+}
+
+func (a *Admin) handleDockerPullImage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Image string `json:"image"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		apiError(w, 400, "无效的镜像拉取请求")
+		return
+	}
+	if err := a.docker.PullImage(r.Context(), body.Image); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerPruneImages(w http.ResponseWriter, r *http.Request) {
+	reclaimed, deleted, err := a.docker.PruneImages(r.Context())
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true, "reclaimed": reclaimed, "deleted": deleted})
+}
+
+func (a *Admin) handleDockerRemoveImage(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := a.docker.RemoveImage(r.Context(), id); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerListNetworks(w http.ResponseWriter, r *http.Request) {
+	items, err := a.docker.ListNetworks(r.Context())
+	if err != nil {
+		apiError(w, 502, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"items": items})
+}
+
+func (a *Admin) handleDockerCreateNetwork(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name   string `json:"name"`
+		Driver string `json:"driver"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		apiError(w, 400, "无效的网络参数")
+		return
+	}
+	if err := a.docker.CreateNetwork(r.Context(), body.Name, body.Driver); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerRemoveNetwork(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := a.docker.RemoveNetwork(r.Context(), id); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerListVolumes(w http.ResponseWriter, r *http.Request) {
+	items, err := a.docker.ListVolumes(r.Context())
+	if err != nil {
+		apiError(w, 502, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"items": items})
+}
+
+func (a *Admin) handleDockerRemoveVolume(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if err := a.docker.RemoveVolume(r.Context(), name); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerHostInstall(w http.ResponseWriter, r *http.Request) {
+	var req DockerInstallReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apiError(w, 400, "无效的安装参数")
+		return
+	}
+	if err := a.docker.StartHostInstall(req); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, a.docker.GetInstallStatus())
+}
+
+func (a *Admin) handleDockerHostInstallStatus(w http.ResponseWriter, r *http.Request) {
+	jsonResponse(w, 200, a.docker.GetInstallStatus())
+}

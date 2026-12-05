@@ -1,0 +1,1719 @@
+<template>
+  <div class="docker-page">
+    <!-- Hub Header -->
+    <div class="hub-head">
+      <div class="hub-heading">
+        <h1>容器管理</h1>
+        <p>统一管理 Linux 宿主机与挂载 <span class="mono-text">docker.sock</span> 的容器、Compose 编排、镜像资源与一键反代</p>
+      </div>
+      <div class="head-right">
+        <button
+          type="button"
+          class="engine-pill"
+          :class="status?.connected ? 'ok' : 'warn'"
+          @click="goTab('settings')"
+        >
+          <span class="status-dot" />
+          <span>{{ engineBadgeText }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Hub Tabs -->
+    <nav class="hub-tabs hub-tabs-4" role="tablist" aria-label="容器管理子页面">
+      <RouterLink
+        v-for="item in hubTabs"
+        :key="item.key"
+        :to="item.to"
+        class="hub-tab"
+        :class="{ active: activeTab === item.key }"
+        role="tab"
+        :aria-selected="activeTab === item.key"
+      >
+        <span>{{ item.label }}</span>
+      </RouterLink>
+    </nav>
+
+    <!-- ==================== LINUX UNINSTALLED: ONE-CLICK INSTALLER ==================== -->
+    <SpotlightCard
+      v-if="showLinuxInstaller"
+      class="install-panel"
+    >
+      <div class="install-head">
+        <div class="install-title-row">
+          <div class="install-icon"><Download :size="20" /></div>
+          <div>
+            <h2>当前 Linux 宿主机尚未安装 Docker</h2>
+            <p class="muted-text">
+              未检测到 <span class="mono-text">/var/run/docker.sock</span> 或运行中的 Docker 服务。可直接一键安装 Docker Engine 与 Compose v2 插件，完成后自动接入容器管理。
+            </p>
+          </div>
+        </div>
+        <span class="badge" :class="status?.host?.can_install_docker ? 'badge-ok' : 'badge-warn'">
+          {{ status?.host?.can_install_docker ? `✓ ${status.host.distro} · ${status.host.arch}` : '需要手动安装或授权' }}
+        </span>
+      </div>
+
+      <div class="install-grid">
+        <div class="install-options">
+          <label class="field-label">
+            <span>软件包安装源</span>
+            <select v-model="installForm.mirror" class="form-input">
+              <option value="aliyun">国内镜像源 · 阿里云（推荐）</option>
+              <option value="tuna">国内镜像源 · Azure China / 镜像加速</option>
+              <option value="official">Docker 官方源（get.docker.com）</option>
+            </select>
+          </label>
+
+          <div class="toggle-list">
+            <div class="toggle-item">
+              <div>
+                <div class="toggle-title">同步安装 Docker Compose v2 插件</div>
+                <div class="toggle-desc">启用 Compose 编排发现、在线编辑与一键部署能力</div>
+              </div>
+              <label class="switch">
+                <input v-model="installForm.install_compose" type="checkbox" />
+                <span class="switch-slider" />
+              </label>
+            </div>
+            <div class="toggle-item">
+              <div>
+                <div class="toggle-title">写入默认 daemon.json 日志轮转</div>
+                <div class="toggle-desc">限制单容器日志最大 50MB（保留 3 份），避免占满宿主机磁盘</div>
+              </div>
+              <label class="switch">
+                <input v-model="installForm.configure_daemon" type="checkbox" />
+                <span class="switch-slider" />
+              </label>
+            </div>
+            <div class="toggle-item">
+              <div>
+                <div class="toggle-title">设置开机自启动（systemd）</div>
+                <div class="toggle-desc">执行 <span class="mono-text">systemctl enable --now docker</span></div>
+              </div>
+              <label class="switch">
+                <input v-model="installForm.enable_systemd" type="checkbox" />
+                <span class="switch-slider" />
+              </label>
+            </div>
+          </div>
+
+          <p v-if="!status?.host?.can_install_docker && status?.host?.install_reason" class="warn-note">
+            {{ status.host.install_reason }}
+          </p>
+
+          <div class="install-actions">
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="!status?.host?.can_install_docker || installStatus.running || status?.read_only"
+              @click="startHostInstall"
+            >
+              <Download :size="15" />
+              {{ installStatus.running ? '正在安装 Docker…' : '一键安装 Docker & Compose' }}
+            </button>
+            <button type="button" class="btn btn-secondary" @click="copyManualInstall">
+              <Copy :size="14" /> 复制手动安装命令
+            </button>
+            <button type="button" class="btn btn-secondary" @click="goTab('settings')">
+              连接远程 Docker
+            </button>
+          </div>
+        </div>
+
+        <div class="install-terminal-col">
+          <div class="install-steps">
+            <div
+              v-for="(lbl, idx) in ['1. 环境检测', '2. 配置源', '3. 安装引擎', '4. 启动验证']"
+              :key="lbl"
+              class="install-step"
+              :class="{ done: installStatus.step > idx + 1 || installStatus.success, active: installStatus.running && installStatus.step === idx + 1 }"
+            >
+              {{ lbl }}
+            </div>
+          </div>
+          <pre ref="installLogEl" class="terminal-box">{{ installLogText }}</pre>
+        </div>
+      </div>
+    </SpotlightCard>
+
+    <!-- ==================== DISCONNECTED BANNER (Docker Container / Remote) ==================== -->
+    <SpotlightCard
+      v-else-if="status && !status.connected && activeTab !== 'settings'"
+      class="disconnected-panel"
+    >
+      <div class="disconnected-row">
+        <div>
+          <h2>{{ status.host?.in_container ? '未检测到挂载的 docker.sock' : '无法连接到 Docker 引擎' }}</h2>
+          <p class="muted-text">{{ status.error || '请检查 Docker 服务状态或前往接入配置页面修改 Socket / TCP 地址。' }}</p>
+        </div>
+        <div class="action-row">
+          <button type="button" class="btn btn-secondary" @click="refreshAll">重新检测</button>
+          <button type="button" class="btn btn-primary" @click="goTab('settings')">前往接入与 Sock 配置</button>
+        </div>
+      </div>
+      <div v-if="status.host?.in_container" class="mount-snippet-box">
+        <div class="snippet-head">
+          <span>在宿主机 <span class="mono-text">compose.yaml</span> 中挂载 <span class="mono-text">docker.sock</span> 示例：</span>
+          <button type="button" class="btn btn-ghost btn-sm" @click="copyMountSnippet"><Copy :size="13" /> 复制</button>
+        </div>
+        <pre class="code-preview">{{ dockerMountSnippet }}</pre>
+      </div>
+    </SpotlightCard>
+
+    <!-- ==================== TAB 1: CONTAINERS ==================== -->
+    <section v-if="activeTab === 'containers' && status?.connected" class="tab-body">
+      <!-- 4-segment summary bar -->
+      <SpotlightCard class="summary-strip">
+        <div class="summary-item">
+          <div class="summary-icon ok"><Box :size="18" /></div>
+          <div>
+            <div class="summary-label">运行中 / 容器总数</div>
+            <div class="summary-val mono-text">
+              <span class="text-ok">{{ runningCount }}</span>
+              <span class="summary-sub">/ {{ containers.length }}</span>
+            </div>
+          </div>
+        </div>
+        <div class="summary-item">
+          <div class="summary-icon brand"><Layers :size="18" /></div>
+          <div>
+            <div class="summary-label">本地镜像</div>
+            <div class="summary-val mono-text">{{ status.images_count }}</div>
+          </div>
+        </div>
+        <div class="summary-item">
+          <div class="summary-icon cyan"><Cpu :size="18" /></div>
+          <div>
+            <div class="summary-label">宿主引擎资源</div>
+            <div class="summary-val mono-text">{{ status.ncpu }} 核 · {{ formatBytes(status.mem_total || 0) }}</div>
+          </div>
+        </div>
+        <div class="summary-item">
+          <div class="summary-icon purple"><Server :size="18" /></div>
+          <div>
+            <div class="summary-label">Docker 引擎版本</div>
+            <div class="summary-val mono-text">v{{ status.engine_version || '—' }}</div>
+          </div>
+        </div>
+      </SpotlightCard>
+
+      <!-- Filter & Actions Bar -->
+      <div class="filter-bar">
+        <div class="filter-pills">
+          <button type="button" class="pill-btn" :class="{ active: containerFilter === 'all' }" @click="containerFilter = 'all'">
+            全部容器 <span class="pill-count">{{ containers.length }}</span>
+          </button>
+          <button type="button" class="pill-btn" :class="{ active: containerFilter === 'running' }" @click="containerFilter = 'running'">
+            运行中 <span class="pill-count">{{ runningCount }}</span>
+          </button>
+          <button type="button" class="pill-btn" :class="{ active: containerFilter === 'stopped' }" @click="containerFilter = 'stopped'">
+            已停止 <span class="pill-count">{{ containers.length - runningCount }}</span>
+          </button>
+          <button type="button" class="pill-btn" :class="{ active: containerFilter === 'compose' }" @click="containerFilter = 'compose'">
+            Compose 纳管 <span class="pill-count">{{ composeManagedCount }}</span>
+          </button>
+        </div>
+        <div class="filter-tools">
+          <div class="search-box">
+            <Search :size="14" />
+            <input v-model.trim="searchQuery" type="text" placeholder="按名称、镜像、端口或项目搜索…" />
+          </div>
+          <button type="button" class="btn btn-secondary icon-only-btn" :disabled="loading" title="刷新" @click="refreshAll">
+            <RefreshCw :size="14" :class="{ spinning: loading }" />
+          </button>
+          <button type="button" class="btn btn-secondary" :disabled="status.read_only" @click="openNewCompose">
+            <FileCode :size="14" /> 新建 Compose
+          </button>
+          <button type="button" class="btn btn-primary" :disabled="status.read_only" @click="openNewContainer">
+            <Plus :size="14" /> 新建容器
+          </button>
+        </div>
+      </div>
+
+      <!-- Containers Grid -->
+      <div v-if="filteredContainers.length" class="containers-grid">
+        <SpotlightCard
+          v-for="c in filteredContainers"
+          :key="c.id"
+          class="container-card"
+          :class="{ inactive: c.state !== 'running' }"
+        >
+          <div class="card-head">
+            <div class="app-icon-wrap" :class="c.state === 'running' ? 'running' : 'stopped'">
+              {{ containerAbbr(c.name) }}
+            </div>
+            <div class="service-heading">
+              <span class="service-name" :title="c.name">{{ c.name }}</span>
+              <span class="service-group">
+                {{ c.compose_project ? `编排组 ${c.compose_project}` : '独立容器' }} · {{ c.short_id }}
+              </span>
+            </div>
+            <label class="switch" :title="c.state === 'running' ? '停止容器' : '启动容器'">
+              <input
+                type="checkbox"
+                :checked="c.state === 'running'"
+                :disabled="busyId === c.id || status.read_only"
+                @change="toggleContainer(c)"
+              />
+              <span class="switch-slider" />
+            </label>
+          </div>
+
+          <div class="endpoint-info">
+            <div class="info-row">
+              <Box :size="13" />
+              <span class="info-text mono-text" :title="c.image">{{ c.image }}</span>
+            </div>
+            <div class="info-row target-row">
+              <ArrowRight :size="13" />
+              <span class="info-text mono-text" :title="(c.port_strings || []).join(', ')">
+                {{ c.port_strings?.length ? c.port_strings.join(', ') : `网络模式：${c.network_mode || 'bridge'}` }}
+              </span>
+            </div>
+          </div>
+
+          <div class="service-facts">
+            <div class="service-fact">
+              <span>运行状态</span>
+              <span class="badge" :class="c.state === 'running' ? 'badge-ok' : 'badge-neutral'">
+                {{ c.status || c.state }}
+              </span>
+            </div>
+            <div class="service-fact">
+              <span>网络模式</span>
+              <span class="mono-text fact-val">{{ c.network_mode || 'bridge' }}</span>
+            </div>
+          </div>
+
+          <div class="card-actions">
+            <span class="service-protocol mono-text">{{ c.compose_project ? 'Compose' : 'Docker' }}</span>
+            <div class="action-btn-group">
+              <button type="button" class="btn btn-ghost btn-sm" @click="openLogs(c)">
+                <Terminal :size="13" /> 日志
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                :disabled="busyId === c.id || status.read_only"
+                @click="runContainerAction(c, 'restart')"
+              >
+                <RotateCw :size="13" /> 重启
+              </button>
+              <button
+                v-if="firstPublicPort(c)"
+                type="button"
+                class="btn btn-ghost btn-sm text-brand"
+                @click="openQuickProxy(c)"
+              >
+                <Globe :size="13" /> 一键反代
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                :disabled="status.read_only"
+                @click="openEditContainer(c)"
+              >
+                <Edit3 :size="13" /> 编辑
+              </button>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm text-bad"
+                :disabled="busyId === c.id || status.read_only"
+                :aria-label="`删除 ${c.name}`"
+                @click="confirmRemoveContainer(c)"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
+          </div>
+        </SpotlightCard>
+      </div>
+      <SpotlightCard v-else class="empty-card">
+        <Box :size="28" class="muted-icon" />
+        <p>{{ searchQuery ? '没有匹配的容器' : '当前宿主机暂无容器，可点击右上角「新建容器」或「新建 Compose」部署服务' }}</p>
+      </SpotlightCard>
+    </section>
+
+    <!-- ==================== TAB 2: COMPOSE STACKS ==================== -->
+    <section v-if="activeTab === 'compose' && status?.connected" class="tab-body">
+      <div class="section-bar">
+        <p class="muted-text">
+          扫描白名单目录（<span class="mono-text">{{ (status.compose_roots || []).join(', ') }}</span>）与运行中容器编排标签，支持在线编辑 <span class="mono-text">compose.yaml</span> 与 <span class="mono-text">.env</span>
+        </p>
+        <div class="action-row">
+          <button type="button" class="btn btn-secondary" @click="loadComposeStacks">
+            <RefreshCw :size="14" /> 重新扫描
+          </button>
+          <button type="button" class="btn btn-primary" :disabled="status.read_only" @click="openNewCompose">
+            <Plus :size="14" /> 新建 Compose 编排
+          </button>
+        </div>
+      </div>
+
+      <div class="compose-layout">
+        <div class="compose-list">
+          <button
+            v-for="st in stacks"
+            :key="st.file_path || st.project"
+            type="button"
+            class="stack-item"
+            :class="{ active: selectedStack?.project === st.project && selectedStack?.file_path === st.file_path }"
+            @click="selectStack(st)"
+          >
+            <div class="stack-item-head">
+              <strong>{{ st.project }}</strong>
+              <span class="badge" :class="st.running > 0 ? 'badge-ok' : 'badge-neutral'">
+                {{ st.running }}/{{ st.total || st.services?.length || 0 }} 运行
+              </span>
+            </div>
+            <div class="stack-path mono-text">{{ st.file_path || '未关联本地配置文件' }}</div>
+            <div class="stack-meta">
+              <span>{{ (st.services || []).join(' · ') || '暂无服务' }}</span>
+              <span v-if="!st.editable" class="tag-readonly">白名单外只读</span>
+            </div>
+          </button>
+          <div v-if="!stacks.length" class="stack-empty">
+            暂未发现 Compose 项目，可点击「新建 Compose 编排」创建。
+          </div>
+        </div>
+
+        <SpotlightCard class="compose-editor-card">
+          <template v-if="selectedStack">
+            <div class="editor-head">
+              <div class="editor-title">
+                <h2>{{ selectedStack.project }}</h2>
+                <div class="mono-text muted-small">{{ editorTab === 'yaml' ? editorFile.path : envFilePath }}</div>
+              </div>
+              <div class="editor-tabs">
+                <button type="button" class="pill-btn" :class="{ active: editorTab === 'yaml' }" @click="editorTab = 'yaml'">compose.yaml</button>
+                <button type="button" class="pill-btn" :class="{ active: editorTab === 'env' }" @click="editorTab = 'env'">.env 环境变量</button>
+              </div>
+            </div>
+
+            <div v-if="!selectedStack.editable" class="warn-note">
+              该编排文件路径不在白名单根目录内，暂无法直接编辑。如需编辑，请前往「接入与 Sock 配置」将其父目录加入白名单。
+            </div>
+
+            <textarea
+              v-if="editorTab === 'yaml'"
+              v-model="editorFile.yaml"
+              rows="16"
+              spellcheck="false"
+              class="code-editor mono-text"
+              :disabled="!selectedStack.editable || status.read_only"
+              placeholder="输入 compose.yaml 内容…"
+            />
+            <textarea
+              v-else
+              v-model="editorFile.env"
+              rows="16"
+              spellcheck="false"
+              class="code-editor mono-text"
+              :disabled="!selectedStack.editable || status.read_only"
+              placeholder="KEY=VALUE（每行一条环境变量）"
+            />
+
+            <div class="editor-foot">
+              <span class="muted-small">保存前自动校验 YAML 语法并在同目录保留 .bak 备份</span>
+              <div class="action-row">
+                <button type="button" class="btn btn-secondary" :disabled="composeBusy" @click="validateEditorYAML">校验语法</button>
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  :disabled="!selectedStack.editable || composeBusy || status.read_only"
+                  @click="saveEditorStack(false)"
+                >
+                  仅保存配置
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  :disabled="!selectedStack.editable || composeBusy || status.read_only"
+                  @click="saveEditorStack(true)"
+                >
+                  {{ composeBusy ? '部署中…' : '保存并重建生效' }}
+                </button>
+              </div>
+            </div>
+          </template>
+          <div v-else class="empty-card">
+            <FileCode :size="26" class="muted-icon" />
+            <p>请从左侧选择一个 Compose 项目查看或编辑配置</p>
+          </div>
+        </SpotlightCard>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: IMAGES / NETWORKS / VOLUMES ==================== -->
+    <section v-if="activeTab === 'resources' && status?.connected" class="tab-body">
+      <div class="resources-grid">
+        <!-- Images -->
+        <SpotlightCard class="res-card">
+          <div class="res-head">
+            <h2>本地镜像 <span class="mono-text muted-small">{{ images.length }} · {{ formatBytes(totalImageSize) }}</span></h2>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="status.read_only || resBusy" @click="pruneImages">
+                清理悬空
+              </button>
+            </div>
+          </div>
+          <div class="pull-row">
+            <input v-model.trim="pullImageName" type="text" class="form-input mono-text" placeholder="拉取新镜像，例如 nginx:alpine" />
+            <button type="button" class="btn btn-primary btn-sm" :disabled="!pullImageName || resBusy || status.read_only" @click="pullImage(pullImageName)">
+              拉取
+            </button>
+          </div>
+          <div class="res-list">
+            <div v-for="img in images" :key="img.id" class="res-row">
+              <div class="res-info">
+                <div class="res-name mono-text" :title="img.repo_tags.join(', ')">{{ img.repo_tags[0] }}</div>
+                <div class="muted-small mono-text">{{ formatBytes(img.size) }} · {{ img.short_id }}</div>
+              </div>
+              <div class="action-row">
+                <span v-if="img.dangling" class="badge badge-warn">悬空</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm text-bad"
+                  :disabled="status.read_only || resBusy"
+                  title="删除镜像"
+                  @click="removeImage(img)"
+                >
+                  <Trash2 :size="13" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </SpotlightCard>
+
+        <!-- Networks -->
+        <SpotlightCard class="res-card">
+          <div class="res-head">
+            <h2>Docker 网络 <span class="mono-text muted-small">{{ networks.length }}</span></h2>
+          </div>
+          <div class="pull-row">
+            <input v-model.trim="newNetworkName" type="text" class="form-input mono-text" placeholder="新建 bridge 网络名称" />
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="!newNetworkName || resBusy || status.read_only" @click="createNetwork">
+              新建
+            </button>
+          </div>
+          <div class="res-list">
+            <div v-for="net in networks" :key="net.id" class="res-row">
+              <div class="res-info">
+                <div class="res-name mono-text">{{ net.name }}</div>
+                <div class="muted-small mono-text">{{ net.subnet || net.scope }} · {{ net.containers }} 容器</div>
+              </div>
+              <div class="action-row">
+                <span class="badge badge-neutral">{{ net.driver }}</span>
+                <button
+                  v-if="!['bridge', 'host', 'none'].includes(net.name)"
+                  type="button"
+                  class="btn btn-ghost btn-sm text-bad"
+                  :disabled="status.read_only || resBusy"
+                  @click="removeNetwork(net)"
+                >
+                  <Trash2 :size="13" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </SpotlightCard>
+
+        <!-- Volumes -->
+        <SpotlightCard class="res-card">
+          <div class="res-head">
+            <h2>数据卷 <span class="mono-text muted-small">{{ volumes.length }}</span></h2>
+          </div>
+          <div class="res-list">
+            <div v-for="vol in volumes" :key="vol.name" class="res-row">
+              <div class="res-info">
+                <div class="res-name mono-text" :title="vol.name">{{ vol.name }}</div>
+                <div class="muted-small mono-text" :title="vol.mountpoint">{{ vol.mountpoint }}</div>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm text-bad"
+                :disabled="status.read_only || resBusy"
+                @click="removeVolume(vol)"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
+          </div>
+        </SpotlightCard>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: CONNECTION & SOCK SETTINGS ==================== -->
+    <section v-if="activeTab === 'settings'" class="tab-body">
+      <div class="settings-grid">
+        <SpotlightCard class="settings-card">
+          <div class="res-head">
+            <h2>Docker 引擎接入配置</h2>
+            <span class="badge" :class="status?.connected ? 'badge-ok' : 'badge-warn'">
+              {{ status?.connected ? `已连接 · v${status.engine_version}` : '未连接' }}
+            </span>
+          </div>
+          <form class="settings-form" @submit.prevent="saveDockerConfig">
+            <label class="field-label">
+              <span>Docker Socket / API 接入地址</span>
+              <input v-model.trim="cfgDraft.endpoint" class="form-input mono-text" required placeholder="unix:///var/run/docker.sock" />
+              <span class="muted-small">支持本地 <span class="mono-text">unix:///var/run/docker.sock</span> 或 <span class="mono-text">http(s)://</span>（如 docker-socket-proxy）</span>
+            </label>
+            <label class="field-label">
+              <span>Compose 配置文件白名单根目录（每行一个绝对路径）</span>
+              <textarea v-model="cfgDraft.rootsText" rows="3" class="form-input mono-text" placeholder="/opt/stacks" />
+              <span class="muted-small">用于扫描与在线编辑 compose.yaml / .env，后端会严格校验路径白名单防止越权访问</span>
+            </label>
+            <div class="toggle-item">
+              <div>
+                <div class="toggle-title">安全只读模式</div>
+                <div class="toggle-desc">开启后仅可查看状态与日志，禁止启停、新建、删除与编辑配置</div>
+              </div>
+              <label class="switch">
+                <input v-model="cfgDraft.read_only" type="checkbox" />
+                <span class="switch-slider" />
+              </label>
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary" :disabled="cfgBusy" @click="testDockerConfig">测试连接</button>
+              <button type="submit" class="btn btn-primary" :disabled="cfgBusy">
+                {{ cfgBusy ? '保存中…' : '保存接入配置' }}
+              </button>
+            </div>
+          </form>
+        </SpotlightCard>
+
+        <SpotlightCard class="settings-card">
+          <div class="res-head">
+            <h2>Docker 版 GateHome 挂载指引</h2>
+            <button type="button" class="btn btn-ghost btn-sm" @click="copyMountSnippet"><Copy :size="13" /> 复制配置</button>
+          </div>
+          <p class="muted-text">
+            Linux 原生部署的 GateHome 可直接读取宿主机 <span class="mono-text">/var/run/docker.sock</span>；若 GateHome 以 Docker 容器方式运行，请在 <span class="mono-text">compose.yaml</span> 中添加以下挂载与组权限：
+          </p>
+          <pre class="code-preview">{{ dockerMountSnippet }}</pre>
+          <div class="tip-box">
+            <strong>安全说明：</strong>GateHome 容器默认使用非 root UID <span class="mono-text">10001</span> 运行，通过 <span class="mono-text">group_add</span> 附加宿主机 <span class="mono-text">docker</span> 组 GID（可执行 <span class="mono-text">stat -c %g /var/run/docker.sock</span> 查看）即可无须特权模式访问 Socket。
+          </div>
+        </SpotlightCard>
+      </div>
+    </section>
+
+    <!-- ==================== MODAL: CREATE CONTAINER (Form + docker run parser) ==================== -->
+    <div v-if="createModal.open" class="modal-backdrop" @click.self="createModal.open = false">
+      <div class="modal-box">
+        <header class="modal-head">
+          <div>
+            <h2>新建 Docker 容器</h2>
+            <p class="muted-small">支持表单填写，或直接粘贴 <span class="mono-text">docker run</span> 命令一键解析</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" @click="createModal.open = false"><X :size="16" /></button>
+        </header>
+        <div class="modal-tabs">
+          <button type="button" class="pill-btn" :class="{ active: createModal.mode === 'form' }" @click="createModal.mode = 'form'">可视化表单</button>
+          <button type="button" class="pill-btn" :class="{ active: createModal.mode === 'cmd' }" @click="createModal.mode = 'cmd'">粘贴 docker run 解析</button>
+        </div>
+        <div class="modal-body">
+          <div v-if="createModal.mode === 'cmd'" class="cmd-parse-box">
+            <label class="field-label">
+              <span>粘贴 docker run 命令</span>
+              <textarea
+                v-model="createModal.cmdText"
+                rows="5"
+                class="form-input mono-text"
+                placeholder="docker run -d --name uptime-kuma -p 3001:3001 -e TZ=Asia/Shanghai -v /opt/uptime-kuma:/app/data --restart unless-stopped louislam/uptime-kuma:1"
+              />
+            </label>
+            <button type="button" class="btn btn-primary" @click="parseDockerRunCommand">解析并填充表单</button>
+          </div>
+          <div v-else class="form-grid-2">
+            <label class="field-label">
+              <span>容器名称</span>
+              <input v-model.trim="createModal.name" class="form-input mono-text" placeholder="my-service" />
+            </label>
+            <label class="field-label">
+              <span>镜像地址 *</span>
+              <input v-model.trim="createModal.image" class="form-input mono-text" required placeholder="nginx:alpine" />
+            </label>
+            <label class="field-label">
+              <span>网络模式</span>
+              <input v-model.trim="createModal.network_mode" class="form-input mono-text" placeholder="bridge / host" />
+            </label>
+            <label class="field-label">
+              <span>重启策略</span>
+              <select v-model="createModal.restart_policy" class="form-input">
+                <option value="unless-stopped">unless-stopped（推荐）</option>
+                <option value="always">always</option>
+                <option value="on-failure">on-failure</option>
+                <option value="no">no</option>
+              </select>
+            </label>
+            <label class="field-label span-2">
+              <span>端口映射（每行一条，如 8080:80/tcp）</span>
+              <textarea v-model="createModal.portsText" rows="2" class="form-input mono-text" placeholder="8080:80/tcp" />
+            </label>
+            <label class="field-label span-2">
+              <span>数据卷挂载（每行一条，如 /opt/app:/data:rw）</span>
+              <textarea v-model="createModal.bindsText" rows="2" class="form-input mono-text" placeholder="/opt/app:/data:rw" />
+            </label>
+            <label class="field-label span-2">
+              <span>环境变量（每行 KEY=VALUE）</span>
+              <textarea v-model="createModal.envText" rows="3" class="form-input mono-text" placeholder="TZ=Asia/Shanghai" />
+            </label>
+            <div class="toggle-item span-2">
+              <div>
+                <div class="toggle-title">创建前拉取最新镜像</div>
+                <div class="toggle-desc">本地不存在时会自动拉取；勾选后将强制拉取最新标签</div>
+              </div>
+              <label class="switch">
+                <input v-model="createModal.pull_image" type="checkbox" />
+                <span class="switch-slider" />
+              </label>
+            </div>
+          </div>
+        </div>
+        <footer class="modal-foot">
+          <button type="button" class="btn btn-secondary" @click="createModal.open = false">取消</button>
+          <button type="button" class="btn btn-primary" :disabled="createModal.busy || !createModal.image" @click="submitCreateContainer">
+            {{ createModal.busy ? '创建启动中…' : '创建并启动容器' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: EDIT / RECREATE CONTAINER ==================== -->
+    <div v-if="editModal.open" class="modal-backdrop" @click.self="editModal.open = false">
+      <div class="modal-box">
+        <header class="modal-head">
+          <div>
+            <h2>编辑容器配置 · {{ editModal.name }}</h2>
+            <p class="muted-small">修改镜像、端口、环境变量或卷挂载后将平滑重建容器（失败自动回滚）</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" @click="editModal.open = false"><X :size="16" /></button>
+        </header>
+        <div class="modal-body">
+          <div class="form-grid-2">
+            <label class="field-label">
+              <span>镜像标签</span>
+              <input v-model.trim="editModal.image" class="form-input mono-text" />
+            </label>
+            <label class="field-label">
+              <span>重启策略</span>
+              <select v-model="editModal.restart_policy" class="form-input">
+                <option value="unless-stopped">unless-stopped</option>
+                <option value="always">always</option>
+                <option value="on-failure">on-failure</option>
+                <option value="no">no</option>
+              </select>
+            </label>
+            <label class="field-label span-2">
+              <span>端口映射（每行一条）</span>
+              <textarea v-model="editModal.portsText" rows="2" class="form-input mono-text" />
+            </label>
+            <label class="field-label span-2">
+              <span>环境变量（每行 KEY=VALUE）</span>
+              <textarea v-model="editModal.envText" rows="4" class="form-input mono-text" />
+            </label>
+            <label class="field-label span-2">
+              <span>数据卷挂载（每行一条）</span>
+              <textarea v-model="editModal.bindsText" rows="3" class="form-input mono-text" />
+            </label>
+          </div>
+        </div>
+        <footer class="modal-foot">
+          <button type="button" class="btn btn-secondary" @click="editModal.open = false">取消</button>
+          <button type="button" class="btn btn-primary" :disabled="editModal.busy" @click="submitEditContainer">
+            {{ editModal.busy ? '重建中…' : '保存并重建容器' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: NEW COMPOSE STACK ==================== -->
+    <div v-if="composeModal.open" class="modal-backdrop" @click.self="composeModal.open = false">
+      <div class="modal-box">
+        <header class="modal-head">
+          <div>
+            <h2>新建 Docker Compose 编排</h2>
+            <p class="muted-small">保存至白名单根目录并自动部署启动编排内服务</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" @click="composeModal.open = false"><X :size="16" /></button>
+        </header>
+        <div class="modal-body">
+          <div class="form-grid-2">
+            <label class="field-label">
+              <span>项目名称 *</span>
+              <input v-model.trim="composeModal.project" class="form-input mono-text" placeholder="my-stack" />
+            </label>
+            <label class="field-label">
+              <span>保存根目录</span>
+              <select v-model="composeModal.root" class="form-input mono-text">
+                <option v-for="r in status?.compose_roots || ['/opt/stacks']" :key="r" :value="r">{{ r }}</option>
+              </select>
+            </label>
+            <div class="tpl-bar span-2">
+              <span class="muted-small">快捷模板：</span>
+              <button type="button" class="btn btn-secondary btn-sm" @click="applyComposeTemplate('nginx')">Nginx</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="applyComposeTemplate('redis')">Redis</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="applyComposeTemplate('memos')">Memos</button>
+            </div>
+            <label class="field-label span-2">
+              <span>compose.yaml 内容 *</span>
+              <textarea v-model="composeModal.yaml" rows="9" spellcheck="false" class="form-input mono-text" />
+            </label>
+            <label class="field-label span-2">
+              <span>.env 环境变量（可选）</span>
+              <textarea v-model="composeModal.env" rows="2" spellcheck="false" class="form-input mono-text" placeholder="TZ=Asia/Shanghai" />
+            </label>
+          </div>
+        </div>
+        <footer class="modal-foot">
+          <button type="button" class="btn btn-secondary" @click="composeModal.open = false">取消</button>
+          <button type="button" class="btn btn-secondary" :disabled="composeModal.busy" @click="submitNewCompose(false)">仅保存</button>
+          <button type="button" class="btn btn-primary" :disabled="composeModal.busy" @click="submitNewCompose(true)">
+            {{ composeModal.busy ? '部署中…' : '保存并部署启动' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: LOGS ==================== -->
+    <div v-if="logsModal.open" class="modal-backdrop" @click.self="logsModal.open = false">
+      <div class="modal-box modal-wide">
+        <header class="modal-head">
+          <div>
+            <h2>容器日志 · {{ logsModal.name }}</h2>
+            <p class="muted-small">最近 {{ logsModal.tail }} 行标准输出与错误日志</p>
+          </div>
+          <div class="action-row">
+            <select v-model.number="logsModal.tail" class="form-input form-input-sm" @change="fetchLogs">
+              <option :value="100">100 行</option>
+              <option :value="200">200 行</option>
+              <option :value="500">500 行</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" @click="fetchLogs"><RefreshCw :size="13" /> 刷新</button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="logsModal.open = false"><X :size="16" /></button>
+          </div>
+        </header>
+        <div class="modal-body">
+          <pre class="terminal-box modal-logs-pre">{{ logsModal.content || '暂无日志输出' }}</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: ONE-CLICK REVERSE PROXY ==================== -->
+    <div v-if="proxyModal.open" class="modal-backdrop" @click.self="proxyModal.open = false">
+      <div class="modal-box modal-sm">
+        <header class="modal-head">
+          <h2>一键生成 GateHome 反代</h2>
+          <button type="button" class="btn btn-ghost btn-sm" @click="proxyModal.open = false"><X :size="16" /></button>
+        </header>
+        <div class="modal-body">
+          <div class="form-grid-1">
+            <label class="field-label">
+              <span>所属反代组</span>
+              <select v-model="proxyModal.groupId" class="form-input">
+                <option v-for="g in proxyModal.groups" :key="g.id" :value="g.id">
+                  {{ g.name }} ({{ g.domain_suffix || '自定义域名' }})
+                </option>
+              </select>
+            </label>
+            <label class="field-label">
+              <span>服务名称</span>
+              <input v-model.trim="proxyModal.name" class="form-input" />
+            </label>
+            <label class="field-label">
+              <span>访问域名 *</span>
+              <input v-model.trim="proxyModal.host" class="form-input mono-text" placeholder="app.example.com" />
+            </label>
+            <label class="field-label">
+              <span>上游地址 *</span>
+              <input v-model.trim="proxyModal.upstream" class="form-input mono-text" placeholder="http://127.0.0.1:8080" />
+            </label>
+          </div>
+        </div>
+        <footer class="modal-foot">
+          <button type="button" class="btn btn-secondary" @click="proxyModal.open = false">取消</button>
+          <button type="button" class="btn btn-primary" :disabled="proxyModal.busy || !proxyModal.host || !proxyModal.upstream" @click="submitQuickProxy">
+            {{ proxyModal.busy ? '创建中…' : '创建反向代理' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import '@/styles/reports.css'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  ArrowRight, Box, Copy, Cpu, Download, Edit3, FileCode, Globe, Layers,
+  Plus, RefreshCw, RotateCw, Search, Server, Terminal, Trash2, X
+} from 'lucide-vue-next'
+import SpotlightCard from '@/components/SpotlightCard.vue'
+import { adminApi } from '@/api/admin'
+import { copyText } from '@/api/clipboard'
+import { formatBytes } from '@/api/reports'
+import { useToast } from '@/composables/useToast'
+
+const route = useRoute()
+const router = useRouter()
+const toast = useToast()
+
+const hubTabs = [
+  { key: 'containers', label: '容器列表', to: '/docker' },
+  { key: 'compose', label: 'Compose 编排', to: '/docker/compose' },
+  { key: 'resources', label: '镜像与资源', to: '/docker/resources' },
+  { key: 'settings', label: '接入与 Sock 配置', to: '/docker/settings' }
+]
+const activeTab = computed(() => route.meta.dockerTab || 'containers')
+function goTab(key) {
+  const target = hubTabs.find(t => t.key === key)
+  if (target) router.push(target.to)
+}
+
+const dockerMountSnippet = `services:
+  gatehouse:
+    # 宿主机执行 stat -c %g /var/run/docker.sock 获取 GID
+    group_add:
+      - "\${DOCKER_GID:-999}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 如需在线新建/编辑 Compose 编排文件，挂载宿主机编排目录：
+      - /opt/stacks:/opt/stacks:rw`
+
+const status = ref(null)
+const loading = ref(false)
+const busyId = ref('')
+const containers = ref([])
+const containerFilter = ref('all')
+const searchQuery = ref('')
+
+const stacks = ref([])
+const selectedStack = ref(null)
+const editorTab = ref('yaml')
+const editorFile = reactive({ project: '', path: '', yaml: '', env: '' })
+const composeBusy = ref(false)
+
+const images = ref([])
+const networks = ref([])
+const volumes = ref([])
+const pullImageName = ref('')
+const newNetworkName = ref('')
+const resBusy = ref(false)
+
+const cfgDraft = reactive({ endpoint: 'unix:///var/run/docker.sock', rootsText: '/opt/stacks', read_only: false })
+const cfgBusy = ref(false)
+
+// Host Linux one-click installer state
+const installForm = reactive({
+  mirror: 'aliyun',
+  install_compose: true,
+  configure_daemon: true,
+  enable_systemd: true
+})
+const installStatus = ref({ running: false, done: false, success: false, step: 0, step_label: '', logs: [] })
+const installLogEl = ref(null)
+let installPollTimer = null
+
+const showLinuxInstaller = computed(() =>
+  status.value && !status.value.connected && status.value.host?.is_linux_host && activeTab.value !== 'settings'
+)
+
+const installLogText = computed(() => {
+  if (installStatus.value.logs?.length) return installStatus.value.logs.join('\n')
+  const h = status.value?.host
+  return `[就绪] 系统：${h?.distro || 'Linux'} (${h?.arch || 'amd64'})\n` +
+    `[就绪] 包管理器：${h?.package_manager || '自动检测'} · systemd：${h?.has_systemd ? '可用' : '不可用'}\n` +
+    `[提示] 点击左侧「一键安装 Docker & Compose」开始实时安装…`
+})
+
+const engineBadgeText = computed(() => {
+  if (!status.value) return '正在探测 Docker 引擎…'
+  if (!status.value.connected) {
+    if (status.value.host?.is_linux_host) return 'Linux 宿主机 · 未安装 Docker'
+    if (status.value.host?.in_container) return 'Docker 容器版 · 未挂载 docker.sock'
+    return '未连接 Docker 引擎'
+  }
+  const modeLabel = status.value.mode === 'linux-host'
+    ? 'Linux 本机直连'
+    : status.value.mode === 'docker-mount'
+      ? 'Docker 挂载 sock'
+      : '远程引擎'
+  return `${modeLabel} · v${status.value.engine_version}${status.value.read_only ? ' (只读)' : ''}`
+})
+
+const runningCount = computed(() => containers.value.filter(c => c.state === 'running').length)
+const composeManagedCount = computed(() => containers.value.filter(c => !!c.compose_project).length)
+const totalImageSize = computed(() => images.value.reduce((acc, i) => acc + (i.size || 0), 0))
+const envFilePath = computed(() => {
+  if (!editorFile.path) return '.env'
+  const idx = editorFile.path.lastIndexOf('/')
+  return idx >= 0 ? `${editorFile.path.slice(0, idx)}/.env` : '.env'
+})
+
+const filteredContainers = computed(() => {
+  const q = searchQuery.value.toLowerCase()
+  return containers.value.filter(c => {
+    if (containerFilter.value === 'running' && c.state !== 'running') return false
+    if (containerFilter.value === 'stopped' && c.state === 'running') return false
+    if (containerFilter.value === 'compose' && !c.compose_project) return false
+    if (!q) return true
+    return [c.name, c.image, c.compose_project, ...(c.port_strings || [])].join(' ').toLowerCase().includes(q)
+  })
+})
+
+function containerAbbr(name) {
+  return (name || 'DK').replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'DK'
+}
+
+function firstPublicPort(c) {
+  const found = (c.ports || []).find(p => p.public_port > 0)
+  return found ? found.public_port : 0
+}
+
+async function loadStatusAndConfig() {
+  const [st, cfg] = await Promise.all([adminApi.dockerStatus(), adminApi.dockerConfig()])
+  status.value = st
+  cfgDraft.endpoint = cfg.endpoint || 'unix:///var/run/docker.sock'
+  cfgDraft.rootsText = (cfg.compose_roots || ['/opt/stacks']).join('\n')
+  cfgDraft.read_only = !!cfg.read_only
+}
+
+async function loadContainers() {
+  if (!status.value?.connected) return
+  const res = await adminApi.dockerContainers()
+  containers.value = res.items || []
+}
+
+async function loadComposeStacks() {
+  if (!status.value?.connected) return
+  const res = await adminApi.dockerComposeStacks()
+  stacks.value = res.items || []
+  if (stacks.value.length && (!selectedStack.value || !stacks.value.some(s => s.project === selectedStack.value.project))) {
+    await selectStack(stacks.value[0])
+  }
+}
+
+async function selectStack(st) {
+  selectedStack.value = st
+  editorTab.value = 'yaml'
+  editorFile.project = st.project
+  editorFile.path = st.file_path || ''
+  editorFile.yaml = ''
+  editorFile.env = ''
+  if (st.editable && st.file_path) {
+    try {
+      const data = await adminApi.dockerReadComposeFile(st.file_path)
+      editorFile.yaml = data.yaml || ''
+      editorFile.env = data.env || ''
+    } catch (err) {
+      toast.error(err.message)
+    }
+  }
+}
+
+async function loadResources() {
+  if (!status.value?.connected) return
+  const [imgRes, netRes, volRes] = await Promise.all([
+    adminApi.dockerImages(),
+    adminApi.dockerNetworks(),
+    adminApi.dockerVolumes()
+  ])
+  images.value = imgRes.items || []
+  networks.value = netRes.items || []
+  volumes.value = volRes.items || []
+}
+
+async function refreshAll() {
+  loading.value = true
+  try {
+    await loadStatusAndConfig()
+    if (status.value?.connected) {
+      if (activeTab.value === 'containers') await loadContainers()
+      else if (activeTab.value === 'compose') await loadComposeStacks()
+      else if (activeTab.value === 'resources') await loadResources()
+    } else if (status.value?.host?.is_linux_host) {
+      await pollInstallStatusOnce()
+    }
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(activeTab, () => { refreshAll() })
+
+async function toggleContainer(c) {
+  await runContainerAction(c, c.state === 'running' ? 'stop' : 'start')
+}
+
+async function runContainerAction(c, action) {
+  busyId.value = c.id
+  try {
+    await adminApi.dockerContainerAction(c.id, action)
+    const verb = { start: '已启动', stop: '已停止', restart: '已重启', remove: '已删除' }[action] || '已完成'
+    toast.success(`容器 ${c.name} ${verb}`)
+    await refreshAll()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function confirmRemoveContainer(c) {
+  if (!window.confirm(`确定强制删除容器「${c.name}」吗？（不会删除挂载的数据卷）`)) return
+  await runContainerAction(c, 'remove')
+}
+
+// ==================== Create Container Modal ====================
+const createModal = reactive({
+  open: false, mode: 'form', busy: false, cmdText: '',
+  name: '', image: '', network_mode: 'bridge', restart_policy: 'unless-stopped',
+  portsText: '', bindsText: '', envText: 'TZ=Asia/Shanghai', pull_image: false
+})
+
+function openNewContainer() {
+  Object.assign(createModal, {
+    open: true, mode: 'form', busy: false, cmdText: '',
+    name: '', image: '', network_mode: 'bridge', restart_policy: 'unless-stopped',
+    portsText: '', bindsText: '', envText: 'TZ=Asia/Shanghai', pull_image: false
+  })
+}
+
+function parseDockerRunCommand() {
+  const raw = createModal.cmdText.replace(/\\\s*\n/g, ' ').trim()
+  if (!raw) return toast.warn('请先粘贴 docker run 命令')
+  const tokens = raw.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []
+  const stripQ = s => s.replace(/^['"]|['"]$/g, '')
+  const ports = [], binds = [], envs = []
+  let name = '', net = 'bridge', restart = 'unless-stopped', image = ''
+  for (let i = 0; i < tokens.length; i++) {
+    const t = stripQ(tokens[i])
+    if (i === 0 && t === 'docker') continue
+    if (t === 'run' || t === '-d' || t === '--detach' || t === '-it' || t === '-i' || t === '-t' || t === '--rm') continue
+    if ((t === '--name') && tokens[i + 1]) { name = stripQ(tokens[++i]); continue }
+    if (t.startsWith('--name=')) { name = stripQ(t.slice(7)); continue }
+    if ((t === '-p' || t === '--publish') && tokens[i + 1]) { ports.push(stripQ(tokens[++i])); continue }
+    if ((t === '-v' || t === '--volume') && tokens[i + 1]) { binds.push(stripQ(tokens[++i])); continue }
+    if ((t === '-e' || t === '--env') && tokens[i + 1]) { envs.push(stripQ(tokens[++i])); continue }
+    if ((t === '--network' || t === '--net') && tokens[i + 1]) { net = stripQ(tokens[++i]); continue }
+    if (t.startsWith('--network=')) { net = stripQ(t.slice(10)); continue }
+    if (t === '--restart' && tokens[i + 1]) { restart = stripQ(tokens[++i]); continue }
+    if (t.startsWith('--restart=')) { restart = stripQ(t.slice(10)); continue }
+    if (t.startsWith('-')) { if (tokens[i + 1] && !tokens[i + 1].startsWith('-')) i++; continue }
+    if (!image) image = t
+  }
+  if (name) createModal.name = name
+  if (image) createModal.image = image
+  createModal.network_mode = net
+  createModal.restart_policy = restart
+  if (ports.length) createModal.portsText = ports.join('\n')
+  if (binds.length) createModal.bindsText = binds.join('\n')
+  if (envs.length) createModal.envText = envs.join('\n')
+  createModal.mode = 'form'
+  toast.success('已解析 docker run 命令并填充表单')
+}
+
+function splitLines(txt) {
+  return (txt || '').split('\n').map(s => s.trim()).filter(Boolean)
+}
+
+async function submitCreateContainer() {
+  createModal.busy = true
+  try {
+    await adminApi.dockerCreateContainer({
+      name: createModal.name,
+      image: createModal.image,
+      network_mode: createModal.network_mode,
+      restart_policy: createModal.restart_policy,
+      ports: splitLines(createModal.portsText),
+      binds: splitLines(createModal.bindsText),
+      env: splitLines(createModal.envText),
+      pull_image: createModal.pull_image,
+      start: true
+    })
+    createModal.open = false
+    toast.success(`容器 ${createModal.name || createModal.image} 创建并启动成功`)
+    await refreshAll()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    createModal.busy = false
+  }
+}
+
+// ==================== Edit / Recreate Container Modal ====================
+const editModal = reactive({
+  open: false, busy: false, id: '', name: '', image: '', restart_policy: 'unless-stopped',
+  network_mode: 'bridge', portsText: '', envText: '', bindsText: ''
+})
+
+async function openEditContainer(c) {
+  try {
+    const detail = await adminApi.dockerInspectContainer(c.id)
+    Object.assign(editModal, {
+      open: true, busy: false, id: detail.id, name: detail.name, image: detail.image,
+      restart_policy: detail.restart_policy || 'unless-stopped',
+      network_mode: detail.network_mode || 'bridge',
+      portsText: (detail.ports || []).join('\n'),
+      envText: (detail.env || []).join('\n'),
+      bindsText: (detail.binds || []).join('\n')
+    })
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function submitEditContainer() {
+  editModal.busy = true
+  try {
+    await adminApi.dockerRecreateContainer(editModal.id, {
+      name: editModal.name,
+      image: editModal.image,
+      restart_policy: editModal.restart_policy,
+      network_mode: editModal.network_mode,
+      ports: splitLines(editModal.portsText),
+      env: splitLines(editModal.envText),
+      binds: splitLines(editModal.bindsText)
+    })
+    editModal.open = false
+    toast.success(`容器 ${editModal.name} 已按新配置重建`)
+    await refreshAll()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    editModal.busy = false
+  }
+}
+
+// ==================== Compose Create & Edit ====================
+const composeModal = reactive({ open: false, busy: false, project: '', root: '/opt/stacks', yaml: '', env: 'TZ=Asia/Shanghai' })
+
+function openNewCompose() {
+  composeModal.open = true
+  composeModal.busy = false
+  composeModal.root = status.value?.compose_roots?.[0] || '/opt/stacks'
+  if (!composeModal.yaml) applyComposeTemplate('nginx')
+}
+
+function applyComposeTemplate(kind) {
+  const templates = {
+    nginx: {
+      project: 'nginx-web',
+      yaml: `name: nginx-web\nservices:\n  web:\n    image: nginx:alpine\n    restart: unless-stopped\n    ports:\n      - "8088:80"\n    volumes:\n      - ./html:/usr/share/nginx/html:ro\n`
+    },
+    redis: {
+      project: 'redis-cache',
+      yaml: `name: redis-cache\nservices:\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n    ports:\n      - "6379:6379"\n`
+    },
+    memos: {
+      project: 'memos-notes',
+      yaml: `name: memos-notes\nservices:\n  memos:\n    image: neosmemo/memos:stable\n    restart: unless-stopped\n    ports:\n      - "5230:5230"\n    volumes:\n      - ./data:/var/opt/memos\n`
+    }
+  }
+  const tpl = templates[kind]
+  if (!tpl) return
+  composeModal.project = tpl.project
+  composeModal.yaml = tpl.yaml
+}
+
+async function submitNewCompose(deploy) {
+  composeModal.busy = true
+  try {
+    const res = await adminApi.dockerSaveCompose({
+      project: composeModal.project,
+      root: composeModal.root,
+      yaml: composeModal.yaml,
+      env: composeModal.env,
+      deploy
+    })
+    composeModal.open = false
+    toast.success(res.message || 'Compose 编排已保存')
+    if (activeTab.value !== 'compose') router.push('/docker/compose')
+    else await loadComposeStacks()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    composeModal.busy = false
+  }
+}
+
+async function validateEditorYAML() {
+  try {
+    const res = await adminApi.dockerValidateCompose(editorFile.yaml)
+    toast.success(`YAML 语法校验通过（包含 ${(res.services || []).length} 个服务）`)
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function saveEditorStack(deploy) {
+  composeBusy.value = true
+  try {
+    const res = await adminApi.dockerSaveCompose({
+      project: editorFile.project,
+      path: editorFile.path,
+      yaml: editorFile.yaml,
+      env: editorFile.env,
+      deploy
+    })
+    toast.success(res.message || '配置已保存')
+    await loadComposeStacks()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    composeBusy.value = false
+  }
+}
+
+// ==================== Logs Modal ====================
+const logsModal = reactive({ open: false, id: '', name: '', tail: 200, content: '' })
+
+async function openLogs(c) {
+  logsModal.open = true
+  logsModal.id = c.id
+  logsModal.name = c.name
+  logsModal.content = '正在读取日志…'
+  await fetchLogs()
+}
+
+async function fetchLogs() {
+  try {
+    const res = await adminApi.dockerContainerLogs(logsModal.id, logsModal.tail)
+    logsModal.content = res.logs || ''
+  } catch (err) {
+    logsModal.content = `读取日志失败：${err.message}`
+  }
+}
+
+// ==================== Quick Reverse Proxy Modal ====================
+const proxyModal = reactive({
+  open: false, busy: false, name: '', host: '', upstream: '', groupId: '', groups: [], rawConfig: null
+})
+
+async function openQuickProxy(c) {
+  try {
+    const cfg = await adminApi.config()
+    const groups = cfg.proxy_groups || []
+    if (!groups.length) return toast.warn('请先在「网关接入」创建至少一个反代组')
+    const port = firstPublicPort(c)
+    const firstGroup = groups[0]
+    const cleanName = c.name.replace(/[^a-zA-Z0-9-]/g, '').toLowerCase() || 'app'
+    proxyModal.rawConfig = cfg
+    proxyModal.groups = groups
+    proxyModal.groupId = firstGroup.id
+    proxyModal.name = c.name
+    proxyModal.host = firstGroup.domain_suffix ? `${cleanName}.${firstGroup.domain_suffix}` : `${cleanName}.example.com`
+    proxyModal.upstream = `http://127.0.0.1:${port}`
+    proxyModal.open = true
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function submitQuickProxy() {
+  proxyModal.busy = true
+  try {
+    const cfg = JSON.parse(JSON.stringify(proxyModal.rawConfig))
+    const grp = (cfg.proxy_groups || []).find(g => g.id === proxyModal.groupId)
+    cfg.routes = cfg.routes || []
+    cfg.routes.push({
+      group_id: proxyModal.groupId,
+      name: proxyModal.name,
+      host: proxyModal.host,
+      upstream: proxyModal.upstream,
+      enabled: true,
+      tls: Boolean(grp?.https_port),
+      firewall_id: '',
+      auth: { enabled: false, username: '' }
+    })
+    await adminApi.saveConfig(cfg)
+    proxyModal.open = false
+    toast.success(`已为 ${proxyModal.name} 创建反向代理：${proxyModal.host}`)
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    proxyModal.busy = false
+  }
+}
+
+// ==================== Images / Networks / Volumes Actions ====================
+async function pullImage(name) {
+  resBusy.value = true
+  try {
+    await adminApi.dockerPullImage(name)
+    toast.success(`镜像 ${name} 拉取完成`)
+    pullImageName.value = ''
+    await loadResources()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    resBusy.value = false
+  }
+}
+
+async function pruneImages() {
+  resBusy.value = true
+  try {
+    const res = await adminApi.dockerPruneImages()
+    toast.success(`已清理 ${res.deleted || 0} 个悬空镜像，释放 ${formatBytes(res.reclaimed || 0)}`)
+    await loadResources()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    resBusy.value = false
+  }
+}
+
+async function removeImage(img) {
+  if (!window.confirm(`确定删除镜像 ${img.repo_tags[0]} 吗？`)) return
+  resBusy.value = true
+  try {
+    await adminApi.dockerRemoveImage(img.id)
+    toast.success('镜像已删除')
+    await loadResources()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    resBusy.value = false
+  }
+}
+
+async function createNetwork() {
+  resBusy.value = true
+  try {
+    await adminApi.dockerCreateNetwork(newNetworkName.value, 'bridge')
+    toast.success(`网络 ${newNetworkName.value} 创建成功`)
+    newNetworkName.value = ''
+    await loadResources()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    resBusy.value = false
+  }
+}
+
+async function removeNetwork(net) {
+  if (!window.confirm(`确定删除网络 ${net.name} 吗？`)) return
+  resBusy.value = true
+  try {
+    await adminApi.dockerRemoveNetwork(net.id)
+    toast.success('网络已删除')
+    await loadResources()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    resBusy.value = false
+  }
+}
+
+async function removeVolume(vol) {
+  if (!window.confirm(`确定删除数据卷 ${vol.name} 吗？此操作不可恢复。`)) return
+  resBusy.value = true
+  try {
+    await adminApi.dockerRemoveVolume(vol.name)
+    toast.success('数据卷已删除')
+    await loadResources()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    resBusy.value = false
+  }
+}
+
+// ==================== Connection Settings & Linux Host Install ====================
+async function testDockerConfig() {
+  cfgBusy.value = true
+  try {
+    const res = await adminApi.testDockerConnection(cfgDraft.endpoint)
+    if (res.connected) toast.success(`连接成功：Docker v${res.engine_version} (API ${res.api_version})`)
+    else toast.error(res.error || '无法连接 Docker 引擎')
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    cfgBusy.value = false
+  }
+}
+
+async function saveDockerConfig() {
+  cfgBusy.value = true
+  try {
+    await adminApi.saveDockerConfig({
+      endpoint: cfgDraft.endpoint,
+      compose_roots: splitLines(cfgDraft.rootsText),
+      read_only: cfgDraft.read_only
+    })
+    toast.success('Docker 接入配置已保存')
+    await refreshAll()
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    cfgBusy.value = false
+  }
+}
+
+async function startHostInstall() {
+  try {
+    installStatus.value = await adminApi.dockerHostInstall({ ...installForm })
+    startInstallPolling()
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+function startInstallPolling() {
+  stopInstallPolling()
+  installPollTimer = setInterval(pollInstallStatusOnce, 1800)
+}
+
+function stopInstallPolling() {
+  if (installPollTimer) {
+    clearInterval(installPollTimer)
+    installPollTimer = null
+  }
+}
+
+async function pollInstallStatusOnce() {
+  try {
+    const st = await adminApi.dockerHostInstallStatus()
+    installStatus.value = st
+    if (installLogEl.value) installLogEl.value.scrollTop = installLogEl.value.scrollHeight
+    if (!st.running) {
+      stopInstallPolling()
+      if (st.done && st.success) {
+        toast.success('Docker 安装完成，正在刷新容器列表…')
+        await refreshAll()
+      }
+    }
+  } catch { /* ignore transient poll errors */ }
+}
+
+async function copyManualInstall() {
+  const cmd = status.value?.host?.manual_install_cmd || 'curl -fsSL https://get.docker.com | sh && sudo systemctl enable --now docker'
+  await copyText(cmd)
+  toast.success('已复制手动安装命令')
+}
+
+async function copyMountSnippet() {
+  await copyText(dockerMountSnippet)
+  toast.success('已复制 compose.yaml 挂载片段')
+}
+
+onMounted(() => { refreshAll() })
+onBeforeUnmount(() => { stopInstallPolling() })
+</script>
+
+<style scoped>
+.docker-page { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.hub-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.head-right { display: flex; align-items: center; gap: 8px; }
+.engine-pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
+  border-radius: var(--radius-pill); border: 1px solid var(--line);
+  background: var(--card-bg); font-size: 12px; font-weight: 500; color: var(--ink-secondary);
+}
+.engine-pill .status-dot { width: 8px; height: 8px; border-radius: 50%; }
+.engine-pill.ok .status-dot { background: var(--ok); }
+.engine-pill.warn .status-dot { background: var(--warn); }
+
+.tab-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.summary-strip {
+  padding: 16px 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+}
+.summary-item { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.summary-icon {
+  width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.summary-icon.ok { background: rgba(16, 185, 129, 0.12); color: var(--ok); }
+.summary-icon.brand { background: rgba(99, 102, 241, 0.12); color: var(--brand); }
+.summary-icon.cyan { background: rgba(6, 182, 212, 0.12); color: var(--brand-cyan); }
+.summary-icon.purple { background: rgba(139, 92, 246, 0.12); color: #8b5cf6; }
+.summary-label { font-size: 12px; color: var(--muted); }
+.summary-val { font-size: 17px; font-weight: 700; color: var(--ink); }
+.summary-sub { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 3px; }
+.text-ok { color: var(--ok); }
+.text-brand { color: var(--brand) !important; }
+.text-bad { color: var(--bad) !important; }
+
+.filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.filter-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pill-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-pill);
+  border: 1px solid var(--line); background: var(--card-bg); color: var(--muted); font-size: 12.5px; font-weight: 500;
+}
+.pill-btn.active { border-color: var(--brand); background: rgba(99, 102, 241, 0.10); color: var(--brand); font-weight: 600; }
+.pill-count { font-size: 11px; font-family: var(--mono); opacity: 0.85; }
+.filter-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.search-box {
+  display: flex; align-items: center; gap: 7px; padding: 0 11px; height: 34px; width: 240px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--input-bg); color: var(--muted);
+}
+.search-box input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 12.5px; color: var(--ink); }
+
+.containers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.container-card { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.container-card.inactive { opacity: 0.72; }
+.card-head { display: flex; align-items: center; gap: 12px; }
+.app-icon-wrap {
+  width: 36px; height: 36px; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #fff; flex-shrink: 0;
+}
+.app-icon-wrap.running { background: var(--brand-gradient); }
+.app-icon-wrap.stopped { background: #64748b; }
+.service-heading { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.service-name { font-size: 14px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.service-group { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.endpoint-info {
+  background: var(--strip-bg); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 9px 11px; display: flex; flex-direction: column; gap: 5px;
+}
+.info-row { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink); min-width: 0; }
+.info-row > svg { flex-shrink: 0; color: var(--muted); }
+.info-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target-row { color: var(--muted); }
+.service-facts { display: grid; gap: 6px; font-size: 12px; }
+.service-fact { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); }
+.fact-val { color: var(--ink); }
+.card-actions {
+  margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  border-top: 1px solid var(--line); padding-top: 9px;
+}
+.service-protocol { font-size: 11.5px; color: var(--muted); }
+.action-btn-group { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px 4px; margin-inline-start: auto; }
+.card-actions .btn-sm { padding: 4px 7px; }
+
+/* Install panel */
+.install-panel, .disconnected-panel { padding: 22px; display: flex; flex-direction: column; gap: 18px; }
+.install-head, .disconnected-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.install-title-row { display: flex; align-items: flex-start; gap: 14px; max-width: 720px; }
+.install-icon {
+  width: 42px; height: 42px; border-radius: 12px; background: var(--brand-gradient); color: #fff;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.install-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.install-options { display: flex; flex-direction: column; gap: 14px; }
+.toggle-list { display: flex; flex-direction: column; gap: 8px; }
+.toggle-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--strip-bg);
+}
+.toggle-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.toggle-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.install-actions, .action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.install-terminal-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.install-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.install-step {
+  text-align: center; padding: 7px 6px; border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--strip-bg); font-size: 12px; color: var(--muted);
+}
+.install-step.active { border-color: var(--brand); color: var(--brand); font-weight: 600; }
+.install-step.done { border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.10); color: var(--ok); font-weight: 600; }
+.terminal-box {
+  margin: 0; flex: 1; min-height: 210px; max-height: 320px; overflow: auto; padding: 12px 14px;
+  border-radius: var(--radius-md); background: #0f172a; color: #cbd5e1;
+  font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+}
+
+/* Compose */
+.section-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.compose-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+.compose-list { display: flex; flex-direction: column; gap: 10px; }
+.stack-item {
+  width: 100%; text-align: left; padding: 14px; border-radius: var(--radius-card);
+  border: 1px solid var(--card-border); background: var(--card-bg); display: flex; flex-direction: column; gap: 6px;
+}
+.stack-item.active { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.10); }
+.stack-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; color: var(--ink); }
+.stack-path { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-secondary); }
+.tag-readonly { font-size: 11px; color: var(--warn); }
+.stack-empty { padding: 20px; text-align: center; font-size: 12.5px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius-md); }
+.compose-editor-card { padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.editor-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.editor-title h2 { margin: 0; font-size: 15px; }
+.editor-tabs { display: flex; gap: 6px; }
+.code-editor {
+  width: 100%; padding: 12px; border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--strip-bg); color: var(--ink); font-size: 12.5px; line-height: 1.6; resize: vertical;
+}
+.editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* Resources & Settings */
+.resources-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.res-card, .settings-card { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.res-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.res-head h2 { margin: 0; font-size: 14.5px; }
+.pull-row { display: flex; gap: 8px; }
+.pull-row .form-input { flex: 1; min-width: 0; }
+.res-list { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
+.res-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--strip-bg);
+}
+.res-info { min-width: 0; flex: 1; }
+.res-name { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-form { display: flex; flex-direction: column; gap: 14px; }
+.field-label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink); min-width: 0; }
+.code-preview {
+  margin: 0; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--strip-bg); font-family: var(--mono); font-size: 12px; line-height: 1.6; overflow-x: auto;
+}
+.mount-snippet-box { display: flex; flex-direction: column; gap: 8px; }
+.snippet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.tip-box {
+  padding: 11px 13px; border-radius: var(--radius-sm); border: 1px solid rgba(245, 158, 11, 0.3);
+  background: rgba(245, 158, 11, 0.08); font-size: 12px; line-height: 1.55; color: var(--ink-secondary);
+}
+.warn-note {
+  margin: 0; padding: 10px 12px; border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--warn); font-size: 12px;
+}
+.muted-text { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+.muted-small { font-size: 11.5px; color: var(--muted); font-weight: 400; }
+.empty-card { padding: 48px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); }
+.muted-icon { opacity: 0.55; }
+
+/* Modals */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 1000; background: rgba(15, 23, 42, 0.48); backdrop-filter: blur(2px);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.modal-box {
+  width: min(660px, 100%); max-height: 88dvh; background: var(--modal-bg); border: 1px solid var(--modal-border);
+  border-radius: var(--radius-card); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+}
+.modal-box.modal-wide { width: min(840px, 100%); }
+.modal-box.modal-sm { width: min(460px, 100%); }
+.modal-head { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.modal-head h2 { margin: 0; font-size: 15.5px; }
+.modal-tabs { padding: 12px 20px 0; display: flex; gap: 8px; }
+.modal-body { padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.modal-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+.form-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.form-grid-1 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.span-2 { grid-column: 1 / -1; }
+.cmd-parse-box, .tpl-bar { display: flex; flex-direction: column; gap: 10px; }
+.tpl-bar { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.modal-logs-pre { min-height: 340px; max-height: 62dvh; }
+.form-input-sm { padding: 4px 8px; font-size: 12px; }
+.spinning { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 1080px) {
+  .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .install-grid, .compose-layout, .resources-grid, .settings-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .summary-strip { grid-template-columns: minmax(0, 1fr); }
+  .form-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .search-box { width: 100%; }
+  .filter-tools { width: 100%; }
+  .install-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

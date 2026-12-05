@@ -22,6 +22,7 @@ var webFiles embed.FS
 type Admin struct {
 	remoteHome            remoteHome
 	mihomo                *mihomoManager
+	docker                *dockerManager
 	mihomoRestoreOutbound func()
 	webDAV                remoteBackupRuntime
 	sunPanel              *SunPanel
@@ -70,6 +71,7 @@ func NewAdmin(store *Store, proxy *Proxy, certs *Certificates, jobs *Jobs, admin
 		certs:            certs,
 		jobs:             jobs,
 		mihomo:           newMihomoManager(store.paths, store, adminPort),
+		docker:           newDockerManager(store.paths),
 		started:          time.Now(),
 		ports:            store.Snapshot().Config,
 		adminPort:        adminPort,
@@ -238,6 +240,7 @@ func (a *Admin) Handler() http.Handler {
 	a.routeImageRoutes(mux)
 	a.iconRoutes(mux)
 	a.assistantRoutes(mux)
+	a.dockerRoutes(mux)
 	mcpHandler := a.mcpRoutes(mux)
 	mux.HandleFunc("GET /api/logs", a.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		category, result := r.URL.Query().Get("category"), r.URL.Query().Get("result")

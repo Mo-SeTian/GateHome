@@ -151,5 +151,34 @@ export const adminApi = {
     const body = new FormData()
     body.append('file', file)
     return request('/api/mihomo/core/upload', { method: 'POST', body })
-  }
+  },
+  // Docker management
+  dockerStatus: (signal) => request('/api/docker/status', { signal }),
+  dockerConfig: (signal) => request('/api/docker/config', { signal }),
+  saveDockerConfig: (body) => request('/api/docker/config', { method: 'PUT', body }),
+  testDockerConnection: (endpoint) => request('/api/docker/test', { method: 'POST', body: { endpoint } }),
+  dockerContainers: (signal) => request('/api/docker/containers', { signal }),
+  dockerInspectContainer: (id, signal) => request(`/api/docker/containers/${encodeURIComponent(id)}`, { signal }),
+  dockerCreateContainer: (body) => request('/api/docker/containers', { method: 'POST', body }),
+  dockerRecreateContainer: (id, body) => request(`/api/docker/containers/${encodeURIComponent(id)}/recreate`, { method: 'POST', body }),
+  dockerContainerAction: (id, action) => {
+    if (action === 'remove') return request(`/api/docker/containers/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} })
+    return request(`/api/docker/containers/${encodeURIComponent(id)}/${encodeURIComponent(action)}`, { method: 'POST', body: {} })
+  },
+  dockerContainerLogs: (id, tail = 200, signal) => request(queryPath(`/api/docker/containers/${encodeURIComponent(id)}/logs`, { tail }), { signal }),
+  dockerComposeStacks: (signal) => request('/api/docker/compose', { signal }),
+  dockerReadComposeFile: (path, signal) => request(queryPath('/api/docker/compose/file', { path }), { signal }),
+  dockerSaveCompose: (body) => request('/api/docker/compose', { method: 'POST', body }),
+  dockerValidateCompose: (yaml) => request('/api/docker/compose/validate', { method: 'POST', body: { yaml } }),
+  dockerImages: (signal) => request('/api/docker/images', { signal }),
+  dockerPullImage: (image) => request('/api/docker/images/pull', { method: 'POST', body: { image } }),
+  dockerPruneImages: () => request('/api/docker/images/prune', { method: 'POST', body: {} }),
+  dockerRemoveImage: (id) => request(`/api/docker/images/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} }),
+  dockerNetworks: (signal) => request('/api/docker/networks', { signal }),
+  dockerCreateNetwork: (name, driver = 'bridge') => request('/api/docker/networks', { method: 'POST', body: { name, driver } }),
+  dockerRemoveNetwork: (id) => request(`/api/docker/networks/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} }),
+  dockerVolumes: (signal) => request('/api/docker/volumes', { signal }),
+  dockerRemoveVolume: (name) => request(`/api/docker/volumes/${encodeURIComponent(name)}`, { method: 'DELETE', body: {} }),
+  dockerHostInstall: (body) => request('/api/docker/host/install', { method: 'POST', body }),
+  dockerHostInstallStatus: (signal) => request('/api/docker/host/install/status', { signal })
 }

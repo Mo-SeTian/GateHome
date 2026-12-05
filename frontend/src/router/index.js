@@ -71,6 +71,30 @@ const routes = [
     meta: { title: '代理分流', icon: 'GitFork' }
   },
   {
+    path: '/docker',
+    name: 'Docker',
+    component: () => import('@/views/DockerView.vue'),
+    meta: { title: '容器管理', icon: 'Box', dockerTab: 'containers' }
+  },
+  {
+    path: '/docker/compose',
+    name: 'DockerCompose',
+    component: () => import('@/views/DockerView.vue'),
+    meta: { title: 'Compose 编排', icon: 'Box', dockerTab: 'compose' }
+  },
+  {
+    path: '/docker/resources',
+    name: 'DockerResources',
+    component: () => import('@/views/DockerView.vue'),
+    meta: { title: '镜像与资源', icon: 'Box', dockerTab: 'resources' }
+  },
+  {
+    path: '/docker/settings',
+    name: 'DockerSettings',
+    component: () => import('@/views/DockerView.vue'),
+    meta: { title: 'Docker 接入配置', icon: 'Box', dockerTab: 'settings' }
+  },
+  {
     path: '/ddns',
     redirect: to => ({ path: '/routes/ddns', query: to.query })
   },

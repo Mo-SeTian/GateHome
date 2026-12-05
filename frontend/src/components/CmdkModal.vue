@@ -233,6 +233,10 @@ const pages = [
     path: '/mihomo', icon: GitFork, keywords: ['mihomo', 'clash', '代理分流', '策略组', '订阅', '局域网代理']
   },
   {
+    title: '容器管理 (Docker)', subtitle: '管理本机与 docker.sock 容器、Compose 编排、镜像与 Linux 一键安装',
+    path: '/docker', icon: Network, keywords: ['docker', 'compose', '容器', '镜像', 'docker.sock', '编排', 'yaml']
+  },
+  {
     title: '导航与图标 · 浏览器首页 (SunPanel)',
     subtitle: '配置导航页联动与内外部服务卡片同步',
     path: '/sunpanel',
