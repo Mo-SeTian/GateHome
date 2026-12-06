@@ -54,7 +54,7 @@ docker compose -f compose.bridge.yaml up -d
 sudo bash install.sh install
 ```
 
-安装脚本会验证程序校验值、创建 `gatehouse` 系统用户并启动 `gatehouse.service`。首次安装在终端设置管理员密码。重新安装会升级启动器和程序，并保留持久化目录。安装脚本会重写自带的管理监听配置，使用自定义监听地址的实例需核对 `/etc/systemd/system/gatehouse.service.d/admin.conf`。
+安装脚本会验证程序校验值、默认以 `root` 身份配置并启动 `gatehouse.service`（便于直接管理宿主机 Docker、配置代理与监听低端口）。首次安装在终端设置管理员密码。重新安装会升级启动器和程序，并保留持久化目录。安装脚本会重写自带的管理监听配置，使用自定义监听地址的实例需核对 `/etc/systemd/system/gatehouse.service.d/admin.conf`。
 
 若要通过脚本联网安装 [GitHub Latest 正式版](https://github.com/Mo-SeTian/GateHome/releases/latest)：
 

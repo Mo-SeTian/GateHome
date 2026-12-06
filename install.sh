@@ -18,7 +18,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 require_linux() {
   [[ "$(uname -s)" == Linux ]] || fail '此脚本仅支持 Linux。'
   [[ ${EUID} -eq 0 ]] || fail '请使用 sudo bash install.sh 或 sudo bash -s -- install 运行。'
-  for tool in systemctl install getent useradd runuser sha256sum tar; do
+  for tool in systemctl install sha256sum tar; do
     command -v "$tool" >/dev/null || fail "缺少所需命令：$tool"
   done
   [[ -d /run/systemd/system ]] || fail '此安装方式需要 systemd。容器请使用 Docker 部署文件。'
@@ -87,26 +87,22 @@ install_gatehouse() {
   [[ -f "$binary" && -f "$SOURCE_DIR/VERSION" && -f "$SOURCE_DIR/SHA256SUMS" && -f "$SOURCE_DIR/deploy/gatehouse.service" ]] || fail '安装包不完整。'
   (cd -- "$SOURCE_DIR" && sha256sum -c SHA256SUMS >/dev/null) || fail '程序校验失败。'
   version="$(cat -- "$SOURCE_DIR/VERSION")"
-  printf '即将安装 Gatehouse %s（%s）。\n' "$version" "$arch"
-  if ! getent passwd gatehouse >/dev/null; then
-    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin gatehouse
-  fi
-  getent group gatehouse >/dev/null || fail '已有 gatehouse 用户但没有同名用户组，请先创建 gatehouse 系统用户组。'
+  printf '即将安装 Gatehouse %s（%s，root 运行模式）。\n' "$version" "$arch"
   systemctl stop gatehouse.service 2>/dev/null || true
   install -d -m 0755 -o root -g root "$INSTALL_DIR"
-  install -d -m 0750 -o gatehouse -g gatehouse "$INSTALL_DIR/app"
-  install -d -m 0700 -o gatehouse -g gatehouse "$CONFIG_DIR" "$LOG_DIR" "$DATA_DIR" "$SUNPANEL_DIR"
+  install -d -m 0750 -o root -g root "$INSTALL_DIR/app"
+  install -d -m 0700 -o root -g root "$CONFIG_DIR" "$LOG_DIR" "$DATA_DIR" "$SUNPANEL_DIR"
   if [[ ! -f "$CONFIG_DIR/state.json" && -f "$LEGACY_DATA_DIR/state.json" ]]; then
     printf '迁移旧版数据；原目录保留在 %s。\n' "$LEGACY_DATA_DIR"
     cp -a -n -- "$LEGACY_DATA_DIR/." "$DATA_DIR/"
   fi
-  chown -R gatehouse:gatehouse "$CONFIG_DIR" "$LOG_DIR" "$DATA_DIR" "$SUNPANEL_DIR" "$INSTALL_DIR/app"
+  chown -R root:root "$CONFIG_DIR" "$LOG_DIR" "$DATA_DIR" "$SUNPANEL_DIR" "$INSTALL_DIR/app"
   install -m 0755 -o root -g root "$binary" "$INSTALL_DIR/launcher"
-  install -m 0750 -o gatehouse -g gatehouse "$binary" "$INSTALL_DIR/app/gatehouse"
-  runuser -u gatehouse -- "$INSTALL_DIR/app/gatehouse" -config "$CONFIG_DIR" -log "$LOG_DIR" -data "$DATA_DIR" migrate
+  install -m 0750 -o root -g root "$binary" "$INSTALL_DIR/app/gatehouse"
+  "$INSTALL_DIR/app/gatehouse" -config "$CONFIG_DIR" -log "$LOG_DIR" -data "$DATA_DIR" migrate
   if [[ ! -f "$CONFIG_DIR/state.json" ]]; then
     printf '首次安装，请设置管理员账号和管理密码（密码输入不会回显）。\n'
-    runuser -u gatehouse -- "$INSTALL_DIR/app/gatehouse" -config "$CONFIG_DIR" -log "$LOG_DIR" -data "$DATA_DIR" init < /dev/tty
+    "$INSTALL_DIR/app/gatehouse" -config "$CONFIG_DIR" -log "$LOG_DIR" -data "$DATA_DIR" init < /dev/tty
   else
     printf '保留已有配置和管理员账户。\n'
   fi
@@ -117,8 +113,6 @@ install_gatehouse() {
 WorkingDirectory=$INSTALL_DIR
 ExecStart=
 ExecStart=$INSTALL_DIR/launcher -supervise -managed-root $INSTALL_DIR/app -config $CONFIG_DIR -log $LOG_DIR -data $DATA_DIR -admin 0.0.0.0:16666
-ReadWritePaths=
-ReadWritePaths=$INSTALL_DIR/app $CONFIG_DIR $LOG_DIR $DATA_DIR $SUNPANEL_DIR
 EOF
   chmod 0644 "${SERVICE_FILE}.d/admin.conf"
   systemctl daemon-reload
