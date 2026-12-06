@@ -464,12 +464,15 @@
             </button>
           </div>
           <div class="pull-proxy-bar">
-            <span v-if="status.pull_proxy" class="muted-small">
-              拉取代理：<span class="mono-text proxy-tag">{{ status.pull_proxy }}</span>
+            <span v-if="activeDaemonProxy" class="muted-small">
+              网络代理：<span class="mono-text proxy-tag">{{ activeDaemonProxy }}</span>
             </span>
-            <span v-else class="muted-small">当前直连 Docker Hub 拉取</span>
+            <span v-else-if="status.pull_proxy" class="muted-small">
+              镜像加速：<span class="mono-text proxy-tag">{{ status.pull_proxy }}</span>
+            </span>
+            <span v-else class="muted-small">当前直连拉取</span>
             <button type="button" class="link-btn" @click="goTab('settings')">
-              {{ status.pull_proxy ? '修改代理' : '配置拉取代理' }}
+              {{ activeDaemonProxy || status.pull_proxy ? '修改代理' : '配置 Mihomo / 代理' }}
             </button>
           </div>
           <div v-if="pullState.active || pullState.error" class="pull-progress-box" :class="{ 'is-error': !!pullState.error }">
@@ -646,6 +649,96 @@
               </button>
             </div>
           </form>
+        </SpotlightCard>
+
+        <SpotlightCard class="settings-card">
+          <div class="res-head">
+            <h2>网络代理（Mihomo / HTTP / SOCKS5）</h2>
+            <span class="badge" :class="activeDaemonProxy ? 'badge-ok' : 'badge-neutral'">
+              {{ activeDaemonProxy ? '守护进程已生效' : '未启用代理' }}
+            </span>
+          </div>
+          <p class="muted-text">
+            为 Docker 守护进程配置 <span class="mono-text">HTTP_PROXY / HTTPS_PROXY</span>，拉取 Docker Hub、GHCR、Quay 等所有镜像均直接走 Mihomo 或其他 HTTP/SOCKS5 代理。
+          </p>
+          <div v-if="activeDaemonProxy" class="proxy-active-banner mono-text">
+            当前 Docker 引擎生效代理：<strong>{{ activeDaemonProxy }}</strong>
+          </div>
+          <form class="settings-form" @submit.prevent="applyDaemonProxy">
+            <label class="field-label">
+              <span>代理地址（支持 http://、https://、socks5://）</span>
+              <input
+                v-model.trim="proxyDraft.proxyUrl"
+                class="form-input mono-text"
+                placeholder="例如 http://127.0.0.1:7890 或 socks5://192.168.1.2:7890"
+              />
+              <div class="proxy-presets">
+                <button
+                  v-if="status?.mihomo_proxy_url"
+                  type="button"
+                  class="preset-chip mono-text"
+                  :class="{ active: proxyDraft.proxyUrl === status.mihomo_proxy_url }"
+                  @click="proxyDraft.proxyUrl = status.mihomo_proxy_url"
+                >
+                  使用内置 Mihomo ({{ status.mihomo_proxy_url }} · {{ status.mihomo_running ? '运行中' : '未启动' }})
+                </button>
+                <button
+                  type="button"
+                  class="preset-chip mono-text"
+                  :class="{ active: proxyDraft.proxyUrl === 'http://127.0.0.1:7890' }"
+                  @click="proxyDraft.proxyUrl = 'http://127.0.0.1:7890'"
+                >
+                  http://127.0.0.1:7890
+                </button>
+                <button
+                  type="button"
+                  class="preset-chip"
+                  :class="{ active: proxyDraft.proxyUrl === '' }"
+                  @click="proxyDraft.proxyUrl = ''"
+                >
+                  清空（直连）
+                </button>
+              </div>
+            </label>
+            <label class="field-label">
+              <span>免代理白名单（NO_PROXY，逗号分隔）</span>
+              <input
+                v-model.trim="proxyDraft.noProxy"
+                class="form-input mono-text"
+                placeholder="localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+              />
+            </label>
+            <div v-if="proxyTestResult" class="proxy-test-box" :class="proxyTestResult.ok ? 'is-ok' : 'is-bad'">
+              <span>{{ proxyTestResult.message }}</span>
+            </div>
+            <div class="action-row">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                :disabled="!proxyDraft.proxyUrl || proxyBusy"
+                @click="testNetworkProxy"
+              >
+                {{ proxyTesting ? '测试中…' : '测试代理连通性' }}
+              </button>
+              <button
+                type="submit"
+                class="btn btn-primary"
+                :disabled="proxyBusy || status?.read_only"
+              >
+                {{ proxyApplying ? '应用中…' : (status?.can_apply_daemon_proxy ? '保存并应用到 Docker' : '保存并生成宿主机命令') }}
+              </button>
+            </div>
+          </form>
+          <div v-if="proxyManualCmd" class="mount-snippet-box">
+            <div class="snippet-head">
+              <span class="muted-small">在宿主机 SSH 终端执行以下命令使 Docker 代理生效：</span>
+              <button type="button" class="btn btn-ghost btn-sm" @click="copyProxyManualCmd"><Copy :size="13" /> 复制命令</button>
+            </div>
+            <pre class="code-preview">{{ proxyManualCmd }}</pre>
+          </div>
+          <div v-else-if="!status?.can_apply_daemon_proxy" class="tip-box">
+            <strong>提示：</strong>当前 GateHome 运行在容器或无免密 sudo 环境，点击上方「保存并生成宿主机命令」后，将自动生成 systemd 代理配置命令供宿主机一键执行。
+          </div>
         </SpotlightCard>
 
         <SpotlightCard class="settings-card">
@@ -992,6 +1085,16 @@ const pullProxyPresets = [
 
 const cfgDraft = reactive({ endpoint: 'unix:///var/run/docker.sock', rootsText: '/opt/stacks', read_only: false, pull_proxy: '' })
 const cfgBusy = ref(false)
+const proxyDraft = reactive({
+  proxyUrl: '',
+  noProxy: 'localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
+})
+const proxyTesting = ref(false)
+const proxyApplying = ref(false)
+const proxyBusy = computed(() => proxyTesting.value || proxyApplying.value)
+const proxyTestResult = ref(null)
+const proxyManualCmd = ref('')
+const activeDaemonProxy = computed(() => status.value?.daemon_https_proxy || status.value?.daemon_http_proxy || '')
 
 // Host Linux one-click installer state
 const installForm = reactive({
@@ -1067,6 +1170,8 @@ async function loadStatusAndConfig() {
   cfgDraft.rootsText = (cfg.compose_roots || ['/opt/stacks']).join('\n')
   cfgDraft.read_only = !!cfg.read_only
   cfgDraft.pull_proxy = cfg.pull_proxy || ''
+  proxyDraft.proxyUrl = cfg.https_proxy || cfg.http_proxy || st.daemon_https_proxy || st.daemon_http_proxy || ''
+  proxyDraft.noProxy = cfg.no_proxy || st.daemon_no_proxy || 'localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
 }
 
 async function loadContainers() {
@@ -1591,7 +1696,10 @@ async function saveDockerConfig() {
       endpoint: cfgDraft.endpoint,
       compose_roots: splitLines(cfgDraft.rootsText),
       read_only: cfgDraft.read_only,
-      pull_proxy: cfgDraft.pull_proxy
+      pull_proxy: cfgDraft.pull_proxy,
+      http_proxy: proxyDraft.proxyUrl,
+      https_proxy: proxyDraft.proxyUrl,
+      no_proxy: proxyDraft.noProxy
     })
     toast.success('Docker 接入配置已保存')
     await refreshAll()
@@ -1600,6 +1708,52 @@ async function saveDockerConfig() {
   } finally {
     cfgBusy.value = false
   }
+}
+
+async function testNetworkProxy() {
+  if (!proxyDraft.proxyUrl) return
+  proxyTesting.value = true
+  proxyTestResult.value = null
+  try {
+    const res = await adminApi.dockerTestProxy(proxyDraft.proxyUrl)
+    proxyTestResult.value = res
+    if (res.ok) toast.success(res.message)
+    else toast.error(res.message)
+  } catch (err) {
+    proxyTestResult.value = { ok: false, message: err.message }
+    toast.error(err.message)
+  } finally {
+    proxyTesting.value = false
+  }
+}
+
+async function applyDaemonProxy() {
+  proxyApplying.value = true
+  try {
+    const res = await adminApi.dockerApplyProxy({
+      http_proxy: proxyDraft.proxyUrl,
+      https_proxy: proxyDraft.proxyUrl,
+      no_proxy: proxyDraft.noProxy
+    })
+    if (res.status) status.value = res.status
+    if (res.applied) {
+      proxyManualCmd.value = ''
+      toast.success(res.message || 'Docker 守护进程代理已生效')
+    } else {
+      proxyManualCmd.value = res.manual_cmd || ''
+      toast.info(res.message || '配置已保存，请复制下方命令在宿主机执行')
+    }
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    proxyApplying.value = false
+  }
+}
+
+async function copyProxyManualCmd() {
+  if (!proxyManualCmd.value) return
+  await copyText(proxyManualCmd.value)
+  toast.success('已复制宿主机 Docker 代理配置命令')
 }
 
 async function startHostInstall() {
@@ -1878,6 +2032,19 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 }
 .preset-chip:hover { border-color: var(--brand); color: var(--brand); }
 .preset-chip.active { border-color: var(--brand); background: rgba(59, 130, 246, 0.12); color: var(--brand); }
+.proxy-active-banner {
+  padding: 8px 11px; border-radius: var(--radius-sm); font-size: 12px;
+  border: 1px solid rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.08); color: var(--ok);
+}
+.proxy-test-box {
+  padding: 8px 11px; border-radius: var(--radius-sm); font-size: 12px; line-height: 1.5;
+}
+.proxy-test-box.is-ok {
+  border: 1px solid rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.08); color: var(--ok);
+}
+.proxy-test-box.is-bad {
+  border: 1px solid rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); color: var(--bad);
+}
 .res-list { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
 .res-empty {
   padding: 18px 12px; text-align: center; font-size: 12px; color: var(--muted);

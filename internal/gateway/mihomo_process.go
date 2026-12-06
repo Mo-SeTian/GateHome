@@ -825,6 +825,12 @@ func (m *mihomoManager) OutboundProxyURL() string {
 	return activeOutboundURL(m.cfg.Settings)
 }
 
+func (m *mihomoManager) LocalProxyURL() (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return activeOutboundURL(m.cfg.Settings), m.running
+}
+
 func (m *mihomoManager) ActiveListeners() []runtimeListener {
 	m.mu.Lock()
 	defer m.mu.Unlock()

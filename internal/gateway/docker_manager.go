@@ -26,13 +26,40 @@ import (
 const (
 	defaultDockerEndpoint = "unix:///var/run/docker.sock"
 	dockerAPIVersion      = "v1.43"
+	defaultDockerNoProxy  = "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+	dockerProxyDropInPath = "/etc/systemd/system/docker.service.d/gatehome-proxy.conf"
 )
 
 type DockerConfig struct {
 	Endpoint     string   `json:"endpoint"`
 	ComposeRoots []string `json:"compose_roots"`
 	ReadOnly     bool     `json:"read_only"`
+	HTTPProxy    string   `json:"http_proxy,omitempty"`
+	HTTPSProxy   string   `json:"https_proxy,omitempty"`
+	NoProxy      string   `json:"no_proxy,omitempty"`
 	PullProxy    string   `json:"pull_proxy,omitempty"`
+}
+
+type DockerProxyApplyReq struct {
+	HTTPProxy  string `json:"http_proxy"`
+	HTTPSProxy string `json:"https_proxy"`
+	NoProxy    string `json:"no_proxy"`
+}
+
+type DockerProxyApplyResult struct {
+	OK        bool         `json:"ok"`
+	Applied   bool         `json:"applied"`
+	Message   string       `json:"message"`
+	ManualCmd string       `json:"manual_cmd,omitempty"`
+	Status    DockerStatus `json:"status"`
+}
+
+type DockerProxyTestResult struct {
+	OK         bool   `json:"ok"`
+	ProxyURL   string `json:"proxy_url"`
+	StatusCode int    `json:"status_code,omitempty"`
+	LatencyMS  int64  `json:"latency_ms"`
+	Message    string `json:"message"`
 }
 
 type DockerHostInfo struct {
@@ -53,10 +80,16 @@ type DockerStatus struct {
 	Connected       bool           `json:"connected"`
 	Error           string         `json:"error,omitempty"`
 	Mode            string         `json:"mode"` // "linux-host" | "docker-mount" | "remote" | "other"
-	Endpoint        string         `json:"endpoint"`
-	ReadOnly        bool           `json:"read_only"`
-	PullProxy       string         `json:"pull_proxy,omitempty"`
-	EngineVersion   string         `json:"engine_version,omitempty"`
+	Endpoint            string         `json:"endpoint"`
+	ReadOnly            bool           `json:"read_only"`
+	PullProxy           string         `json:"pull_proxy,omitempty"`
+	DaemonHTTPProxy     string         `json:"daemon_http_proxy,omitempty"`
+	DaemonHTTPSProxy    string         `json:"daemon_https_proxy,omitempty"`
+	DaemonNoProxy       string         `json:"daemon_no_proxy,omitempty"`
+	MihomoProxyURL      string         `json:"mihomo_proxy_url,omitempty"`
+	MihomoRunning       bool           `json:"mihomo_running"`
+	CanApplyDaemonProxy bool           `json:"can_apply_daemon_proxy"`
+	EngineVersion       string         `json:"engine_version,omitempty"`
 	APIVersion      string         `json:"api_version,omitempty"`
 	ContainersTotal int            `json:"containers_total"`
 	ContainersRun   int            `json:"containers_running"`
@@ -150,12 +183,19 @@ type DockerVolumeSummary struct {
 }
 
 type dockerManager struct {
-	mu         sync.RWMutex
-	configPath string
-	cfg        DockerConfig
+	mu                  sync.RWMutex
+	configPath          string
+	cfg                 DockerConfig
+	mihomoProxyProvider func() (string, bool)
 
 	installMu  sync.Mutex
 	installJob DockerInstallStatus
+}
+
+func (m *dockerManager) setMihomoProxyProvider(fn func() (string, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.mihomoProxyProvider = fn
 }
 
 func newDockerManager(paths StoragePaths) *dockerManager {
@@ -190,6 +230,49 @@ func (m *dockerManager) loadConfig() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cfg = normalizeDockerConfig(cfg)
+}
+
+func normalizeDockerNetworkProxy(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(s, " \t\r\n\"'`$;|&<>\\") {
+		return "", errors.New("代理地址包含非法字符")
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "", errors.New("网络代理地址格式无效，请填写如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return "", errors.New("网络代理仅支持 http://、https://、socks5:// 或 socks5h:// 协议")
+	}
+	return strings.TrimRight(s, "/"), nil
+}
+
+func normalizeDockerNoProxy(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.NewReplacer("\r", "", "\n", ",", " ", "", "\"", "", "'", "", "`", "", "$", "", ";", "").Replace(s)
+	parts := strings.Split(s, ",")
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if _, ok := seen[p]; ok {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	return strings.Join(out, ",")
 }
 
 func normalizeDockerPullProxy(raw string) (string, error) {
@@ -229,6 +312,17 @@ func normalizeDockerConfig(cfg DockerConfig) DockerConfig {
 	} else {
 		cfg.PullProxy = strings.TrimSpace(cfg.PullProxy)
 	}
+	if hp, err := normalizeDockerNetworkProxy(cfg.HTTPProxy); err == nil {
+		cfg.HTTPProxy = hp
+	} else {
+		cfg.HTTPProxy = strings.TrimSpace(cfg.HTTPProxy)
+	}
+	if hsp, err := normalizeDockerNetworkProxy(cfg.HTTPSProxy); err == nil {
+		cfg.HTTPSProxy = hsp
+	} else {
+		cfg.HTTPSProxy = strings.TrimSpace(cfg.HTTPSProxy)
+	}
+	cfg.NoProxy = normalizeDockerNoProxy(cfg.NoProxy)
 	seen := map[string]struct{}{}
 	roots := make([]string, 0, len(cfg.ComposeRoots))
 	for _, r := range cfg.ComposeRoots {
@@ -266,7 +360,18 @@ func (m *dockerManager) SaveConfig(cfg DockerConfig) (DockerConfig, error) {
 	if err != nil {
 		return DockerConfig{}, err
 	}
+	httpProxy, err := normalizeDockerNetworkProxy(cfg.HTTPProxy)
+	if err != nil {
+		return DockerConfig{}, fmt.Errorf("HTTP 代理无效：%w", err)
+	}
+	httpsProxy, err := normalizeDockerNetworkProxy(cfg.HTTPSProxy)
+	if err != nil {
+		return DockerConfig{}, fmt.Errorf("HTTPS 代理无效：%w", err)
+	}
 	cfg.PullProxy = proxy
+	cfg.HTTPProxy = httpProxy
+	cfg.HTTPSProxy = httpsProxy
+	cfg.NoProxy = normalizeDockerNoProxy(cfg.NoProxy)
 	cfg = normalizeDockerConfig(cfg)
 	if !strings.HasPrefix(cfg.Endpoint, "unix://") && !strings.HasPrefix(cfg.Endpoint, "http://") && !strings.HasPrefix(cfg.Endpoint, "https://") {
 		return DockerConfig{}, errors.New("Docker 接入地址必须以 unix://、http:// 或 https:// 开头")
@@ -458,13 +563,25 @@ func (m *dockerManager) Status(ctx context.Context, overrideEndpoint string) Doc
 		mode = "linux-host"
 	}
 
+	m.mu.RLock()
+	mihomoProvider := m.mihomoProxyProvider
+	m.mu.RUnlock()
+	var mihomoURL string
+	var mihomoRunning bool
+	if mihomoProvider != nil {
+		mihomoURL, mihomoRunning = mihomoProvider()
+	}
+
 	st := DockerStatus{
-		Mode:         mode,
-		Endpoint:     ep,
-		ReadOnly:     cfg.ReadOnly,
-		PullProxy:    cfg.PullProxy,
-		ComposeRoots: cfg.ComposeRoots,
-		Host:         host,
+		Mode:                mode,
+		Endpoint:            ep,
+		ReadOnly:            cfg.ReadOnly,
+		PullProxy:           cfg.PullProxy,
+		MihomoProxyURL:      mihomoURL,
+		MihomoRunning:       mihomoRunning,
+		CanApplyDaemonProxy: host.IsLinuxHost && host.HasSystemd && host.CanInstallDocker,
+		ComposeRoots:        cfg.ComposeRoots,
+		Host:                host,
 	}
 
 	var ver struct {
@@ -480,12 +597,15 @@ func (m *dockerManager) Status(ctx context.Context, overrideEndpoint string) Doc
 	st.APIVersion = ver.ApiVersion
 
 	var info struct {
-		Containers        int   `json:"Containers"`
-		ContainersRunning int   `json:"ContainersRunning"`
-		ContainersStopped int   `json:"ContainersStopped"`
-		Images            int   `json:"Images"`
-		MemTotal          int64 `json:"MemTotal"`
-		NCPU              int   `json:"NCPU"`
+		Containers        int    `json:"Containers"`
+		ContainersRunning int    `json:"ContainersRunning"`
+		ContainersStopped int    `json:"ContainersStopped"`
+		Images            int    `json:"Images"`
+		MemTotal          int64  `json:"MemTotal"`
+		NCPU              int    `json:"NCPU"`
+		HttpProxy         string `json:"HttpProxy"`
+		HttpsProxy        string `json:"HttpsProxy"`
+		NoProxy           string `json:"NoProxy"`
 	}
 	if err := m.doJSONWithEndpoint(ctx, ep, "GET", "/info", nil, &info, 4*time.Second); err == nil {
 		st.ContainersTotal = info.Containers
@@ -494,6 +614,9 @@ func (m *dockerManager) Status(ctx context.Context, overrideEndpoint string) Doc
 		st.ImagesCount = info.Images
 		st.MemTotal = info.MemTotal
 		st.NCPU = info.NCPU
+		st.DaemonHTTPProxy = strings.TrimSpace(info.HttpProxy)
+		st.DaemonHTTPSProxy = strings.TrimSpace(info.HttpsProxy)
+		st.DaemonNoProxy = strings.TrimSpace(info.NoProxy)
 	}
 	return st
 }
@@ -1038,6 +1161,21 @@ func (m *dockerManager) PullImageWithProgress(ctx context.Context, image string,
 		displayImage = origFrom + ":" + origTag
 	}
 	pullFrom, usedProxy := applyPullProxy(origFrom, cfg.PullProxy)
+	displayProxy := usedProxy
+	if displayProxy == "" {
+		// Check if Docker daemon has an active HTTP/HTTPS proxy (e.g., Mihomo).
+		var info struct {
+			HttpProxy  string `json:"HttpProxy"`
+			HttpsProxy string `json:"HttpsProxy"`
+		}
+		if err := m.doJSONWithEndpoint(ctx, "", "GET", "/info", nil, &info, 2*time.Second); err == nil {
+			if p := strings.TrimSpace(info.HttpsProxy); p != "" {
+				displayProxy = p
+			} else if p := strings.TrimSpace(info.HttpProxy); p != "" {
+				displayProxy = p
+			}
+		}
+	}
 
 	emit := func(p DockerPullProgress) {
 		if onProgress != nil {
@@ -1046,12 +1184,12 @@ func (m *dockerManager) PullImageWithProgress(ctx context.Context, image string,
 	}
 
 	initMsg := "正在连接镜像仓库并解析清单…"
-	if usedProxy != "" {
-		initMsg = fmt.Sprintf("正在经由拉取代理 %s 解析镜像清单…", usedProxy)
+	if displayProxy != "" {
+		initMsg = fmt.Sprintf("正在经由代理 %s 解析镜像清单…", displayProxy)
 	}
 	emit(DockerPullProgress{
 		Image:     displayImage,
-		UsedProxy: usedProxy,
+		UsedProxy: displayProxy,
 		Phase:     "resolving",
 		Message:   initMsg,
 		Percent:   0,
@@ -1086,7 +1224,7 @@ func (m *dockerManager) PullImageWithProgress(ctx context.Context, image string,
 		return fmt.Errorf("拉取镜像失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 
-	tracker := newDockerPullTracker(displayImage, usedProxy)
+	tracker := newDockerPullTracker(displayImage, displayProxy)
 	lastEmit := time.Time{}
 
 	// Drain streaming JSON progress until EOF; emit progress & check for error event.
@@ -1509,4 +1647,182 @@ func (m *dockerManager) RemoveVolume(ctx context.Context, name string) error {
 		return errors.New("当前 Docker 管理处于只读模式，禁止删除数据卷")
 	}
 	return m.doJSON(ctx, "DELETE", "/volumes/"+url.PathEscape(name), nil, nil)
+}
+
+func buildDockerDaemonProxyDropIn(httpProxy, httpsProxy, noProxy string) string {
+	var b strings.Builder
+	b.WriteString("[Service]\n")
+	if httpProxy != "" {
+		fmt.Fprintf(&b, "Environment=\"HTTP_PROXY=%s\"\n", httpProxy)
+	}
+	if httpsProxy != "" {
+		fmt.Fprintf(&b, "Environment=\"HTTPS_PROXY=%s\"\n", httpsProxy)
+	}
+	if noProxy != "" {
+		fmt.Fprintf(&b, "Environment=\"NO_PROXY=%s\"\n", noProxy)
+	}
+	return b.String()
+}
+
+func buildDockerProxyManualCmd(httpProxy, httpsProxy, noProxy string) string {
+	if httpProxy == "" && httpsProxy == "" {
+		return fmt.Sprintf("sudo rm -f %s && sudo systemctl daemon-reload && sudo systemctl restart docker", dockerProxyDropInPath)
+	}
+	content := buildDockerDaemonProxyDropIn(httpProxy, httpsProxy, noProxy)
+	return fmt.Sprintf("sudo mkdir -p /etc/systemd/system/docker.service.d && sudo tee %s >/dev/null <<'EOF'\n%sEOF\nsudo systemctl daemon-reload && sudo systemctl restart docker", dockerProxyDropInPath, content)
+}
+
+func (m *dockerManager) TestNetworkProxy(ctx context.Context, proxyURL string) DockerProxyTestResult {
+	norm, err := normalizeDockerNetworkProxy(proxyURL)
+	if err != nil {
+		return DockerProxyTestResult{OK: false, ProxyURL: proxyURL, Message: err.Error()}
+	}
+	if norm == "" {
+		return DockerProxyTestResult{OK: false, Message: "请先填写代理地址（如 http://127.0.0.1:7890）"}
+	}
+	u, err := url.Parse(norm)
+	if err != nil {
+		return DockerProxyTestResult{OK: false, ProxyURL: norm, Message: "代理地址解析失败: " + err.Error()}
+	}
+	tr := &http.Transport{
+		Proxy:                 http.ProxyURL(u),
+		TLSHandshakeTimeout:   6 * time.Second,
+		ResponseHeaderTimeout: 8 * time.Second,
+		DisableKeepAlives:     true,
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+
+	start := time.Now()
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://registry-1.docker.io/v2/", nil)
+	if err != nil {
+		return DockerProxyTestResult{OK: false, ProxyURL: norm, Message: err.Error()}
+	}
+	resp, err := client.Do(req)
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		return DockerProxyTestResult{
+			OK:        false,
+			ProxyURL:  norm,
+			LatencyMS: latency,
+			Message:   fmt.Sprintf("经由代理连接 Docker Hub 失败：%v", err),
+		}
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	// Docker Hub /v2/ returns 401 Unauthorized (with Www-Authenticate) or 200 OK when reachable.
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusUnauthorized {
+		return DockerProxyTestResult{
+			OK:         true,
+			ProxyURL:   norm,
+			StatusCode: resp.StatusCode,
+			LatencyMS:  latency,
+			Message:    fmt.Sprintf("代理连通正常，访问 Docker Hub 耗时 %d ms", latency),
+		}
+	}
+	return DockerProxyTestResult{
+		OK:         false,
+		ProxyURL:   norm,
+		StatusCode: resp.StatusCode,
+		LatencyMS:  latency,
+		Message:    fmt.Sprintf("代理返回异常状态码 HTTP %d（耗时 %d ms）", resp.StatusCode, latency),
+	}
+}
+
+func execPrivilegedCommand(ctx context.Context, shellCmd string) (string, error) {
+	var cmd *exec.Cmd
+	if os.Geteuid() == 0 {
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", shellCmd)
+	} else {
+		cmd = exec.CommandContext(ctx, "sudo", "-n", "/bin/sh", "-c", shellCmd)
+	}
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func (m *dockerManager) ApplyDaemonProxy(ctx context.Context, req DockerProxyApplyReq) (DockerProxyApplyResult, error) {
+	cfg := m.GetConfig()
+	if cfg.ReadOnly {
+		return DockerProxyApplyResult{}, errors.New("当前 Docker 管理处于只读模式，禁止修改 Docker 代理配置")
+	}
+	httpProxy, err := normalizeDockerNetworkProxy(req.HTTPProxy)
+	if err != nil {
+		return DockerProxyApplyResult{}, fmt.Errorf("HTTP 代理无效：%w", err)
+	}
+	httpsProxy, err := normalizeDockerNetworkProxy(req.HTTPSProxy)
+	if err != nil {
+		return DockerProxyApplyResult{}, fmt.Errorf("HTTPS 代理无效：%w", err)
+	}
+	if httpsProxy == "" && httpProxy != "" {
+		httpsProxy = httpProxy
+	}
+	if httpProxy == "" && httpsProxy != "" {
+		httpProxy = httpsProxy
+	}
+	noProxy := normalizeDockerNoProxy(req.NoProxy)
+	if (httpProxy != "" || httpsProxy != "") && noProxy == "" {
+		noProxy = defaultDockerNoProxy
+	}
+
+	cfg.HTTPProxy = httpProxy
+	cfg.HTTPSProxy = httpsProxy
+	cfg.NoProxy = noProxy
+	if _, err := m.SaveConfig(cfg); err != nil {
+		return DockerProxyApplyResult{}, err
+	}
+
+	manualCmd := buildDockerProxyManualCmd(httpProxy, httpsProxy, noProxy)
+	host := detectHostInfo()
+	canApply := host.IsLinuxHost && host.HasSystemd && host.CanInstallDocker
+	if !canApply {
+		st := m.Status(ctx, "")
+		msg := "配置已保存。当前运行环境无法直接重启宿主机 Docker 服务，请复制下方命令在宿主机 SSH 终端执行以使代理生效。"
+		return DockerProxyApplyResult{
+			OK:        true,
+			Applied:   false,
+			Message:   msg,
+			ManualCmd: manualCmd,
+			Status:    st,
+		}, nil
+	}
+
+	var shellCmd string
+	if httpProxy == "" && httpsProxy == "" {
+		shellCmd = fmt.Sprintf("rm -f %s && systemctl daemon-reload && systemctl restart docker", dockerProxyDropInPath)
+	} else {
+		dropIn := buildDockerDaemonProxyDropIn(httpProxy, httpsProxy, noProxy)
+		shellCmd = fmt.Sprintf("mkdir -p /etc/systemd/system/docker.service.d && cat > %s <<'EOF'\n%sEOF\nsystemctl daemon-reload && systemctl restart docker", dockerProxyDropInPath, dropIn)
+	}
+
+	applyCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if out, err := execPrivilegedCommand(applyCtx, shellCmd); err != nil {
+		detail := err.Error()
+		if out != "" {
+			detail += ": " + out
+		}
+		return DockerProxyApplyResult{}, fmt.Errorf("写入 systemd 代理配置或重启 Docker 失败: %s", detail)
+	}
+
+	// Wait briefly for dockerd to come back up and verify via /info.
+	var st DockerStatus
+	for i := 0; i < 12; i++ {
+		st = m.Status(applyCtx, "")
+		if st.Connected {
+			break
+		}
+		time.Sleep(1 * time.Second)
+	}
+
+	msg := "Docker 守护进程代理已清除并重启生效"
+	if httpProxy != "" || httpsProxy != "" {
+		msg = fmt.Sprintf("Docker 守护进程已应用代理 %s 并重启生效", httpsProxy)
+	}
+	return DockerProxyApplyResult{
+		OK:        true,
+		Applied:   true,
+		Message:   msg,
+		ManualCmd: manualCmd,
+		Status:    st,
+	}, nil
 }

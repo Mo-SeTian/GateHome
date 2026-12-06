@@ -94,6 +94,9 @@ func NewAdmin(store *Store, proxy *Proxy, certs *Certificates, jobs *Jobs, admin
 		a.mihomo.onAlert = a.observeAlert
 		a.mihomo.onClearAlerts = a.clearAlerts
 		a.mihomo.mu.Unlock()
+		if a.docker != nil {
+			a.docker.setMihomoProxyProvider(a.mihomo.LocalProxyURL)
+		}
 	}
 	return a
 }

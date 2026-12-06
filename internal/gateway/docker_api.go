@@ -18,6 +18,8 @@ func (a *Admin) dockerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/docker/config", a.requireAuth(a.handleDockerGetConfig))
 	mux.HandleFunc("PUT /api/docker/config", a.requireAuth(a.handleDockerPutConfig))
 	mux.HandleFunc("POST /api/docker/test", a.requireAuth(a.handleDockerTest))
+	mux.HandleFunc("POST /api/docker/proxy/test", a.requireAuth(a.handleDockerTestProxy))
+	mux.HandleFunc("POST /api/docker/proxy/apply", a.requireAuth(a.handleDockerApplyProxy))
 
 	mux.HandleFunc("GET /api/docker/containers", a.requireAuth(a.handleDockerListContainers))
 	mux.HandleFunc("POST /api/docker/containers", a.requireAuth(a.handleDockerCreateContainer))
@@ -79,6 +81,32 @@ func (a *Admin) handleDockerTest(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	jsonResponse(w, 200, a.docker.Status(r.Context(), body.Endpoint))
+}
+
+func (a *Admin) handleDockerTestProxy(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProxyURL string `json:"proxy_url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		apiError(w, 400, "无效的代理测试请求")
+		return
+	}
+	jsonResponse(w, 200, a.docker.TestNetworkProxy(r.Context(), body.ProxyURL))
+}
+
+func (a *Admin) handleDockerApplyProxy(w http.ResponseWriter, r *http.Request) {
+	extendDockerWriteDeadline(w)
+	var req DockerProxyApplyReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apiError(w, 400, "无效的 Docker 代理配置请求")
+		return
+	}
+	res, err := a.docker.ApplyDaemonProxy(r.Context(), req)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, res)
 }
 
 func (a *Admin) handleDockerListContainers(w http.ResponseWriter, r *http.Request) {

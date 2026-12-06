@@ -248,3 +248,55 @@ func TestDockerPullImageWithProxyAndProgress(t *testing.T) {
 		t.Fatalf("expected intermediate download percentage event, got %+v", events)
 	}
 }
+
+func TestDockerNetworkProxyConfigAndDropIn(t *testing.T) {
+	if got, err := normalizeDockerNetworkProxy("http://127.0.0.1:7890/"); err != nil || got != "http://127.0.0.1:7890" {
+		t.Fatalf("normalizeDockerNetworkProxy http failed: (%q, %v)", got, err)
+	}
+	if got, err := normalizeDockerNetworkProxy("socks5://192.168.1.2:7891"); err != nil || got != "socks5://192.168.1.2:7891" {
+		t.Fatalf("normalizeDockerNetworkProxy socks5 failed: (%q, %v)", got, err)
+	}
+	if _, err := normalizeDockerNetworkProxy("ftp://127.0.0.1:21"); err == nil {
+		t.Fatalf("expected unsupported scheme to fail")
+	}
+	if _, err := normalizeDockerNetworkProxy("http://127.0.0.1:7890;rm -rf /"); err == nil {
+		t.Fatalf("expected shell metacharacters to be rejected")
+	}
+
+	dropIn := buildDockerDaemonProxyDropIn("http://127.0.0.1:7890", "http://127.0.0.1:7890", "localhost,127.0.0.1")
+	if !strings.Contains(dropIn, `Environment="HTTP_PROXY=http://127.0.0.1:7890"`) ||
+		!strings.Contains(dropIn, `Environment="HTTPS_PROXY=http://127.0.0.1:7890"`) ||
+		!strings.Contains(dropIn, `Environment="NO_PROXY=localhost,127.0.0.1"`) {
+		t.Fatalf("unexpected systemd drop-in: %s", dropIn)
+	}
+
+	clearCmd := buildDockerProxyManualCmd("", "", "")
+	if !strings.Contains(clearCmd, "rm -f "+dockerProxyDropInPath) {
+		t.Fatalf("unexpected clear command: %s", clearCmd)
+	}
+
+	// Verify Status reads daemon HttpProxy/HttpsProxy from /info and Mihomo provider.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.43/version", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"Version": "27.3.1", "ApiVersion": "1.47"})
+	})
+	mux.HandleFunc("/v1.43/info", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"HttpProxy":  "http://127.0.0.1:7890",
+			"HttpsProxy": "http://127.0.0.1:7890",
+			"NoProxy":    "localhost,127.0.0.1",
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	mgr := newDockerManager(StoragePaths{Data: t.TempDir()})
+	mgr.setMihomoProxyProvider(func() (string, bool) { return "http://127.0.0.1:7890", true })
+	if _, err := mgr.SaveConfig(DockerConfig{Endpoint: srv.URL, HTTPProxy: "http://127.0.0.1:7890", HTTPSProxy: "http://127.0.0.1:7890"}); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+	st := mgr.Status(context.Background(), "")
+	if st.DaemonHTTPSProxy != "http://127.0.0.1:7890" || st.MihomoProxyURL != "http://127.0.0.1:7890" || !st.MihomoRunning {
+		t.Fatalf("unexpected proxy status: %+v", st)
+	}
+}
