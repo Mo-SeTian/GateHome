@@ -672,12 +672,31 @@ func demuxDockerStream(raw []byte) string {
 	return out.String()
 }
 
+// splitImageRef separates an image reference into (fromImage, tag).
+// If no explicit tag or digest is provided, defaults tag to "latest" so
+// Docker Engine pulls only the latest tag instead of all repository tags.
+func splitImageRef(image string) (fromImage, tag string) {
+	image = strings.TrimSpace(image)
+	if image == "" {
+		return "", ""
+	}
+	if strings.Contains(image, "@") {
+		return image, ""
+	}
+	lastSlash := strings.LastIndex(image, "/")
+	lastColon := strings.LastIndex(image, ":")
+	if lastColon > lastSlash {
+		return image[:lastColon], image[lastColon+1:]
+	}
+	return image, "latest"
+}
+
 func (m *dockerManager) PullImage(ctx context.Context, image string) error {
 	if m.GetConfig().ReadOnly {
 		return errors.New("当前 Docker 管理处于只读模式，禁止拉取镜像")
 	}
-	image = strings.TrimSpace(image)
-	if image == "" {
+	fromImage, tag := splitImageRef(image)
+	if fromImage == "" {
 		return errors.New("镜像名称不能为空")
 	}
 	client, base, err := m.httpClient("", 10*time.Minute)
@@ -685,18 +704,27 @@ func (m *dockerManager) PullImage(ctx context.Context, image string) error {
 		return err
 	}
 	q := url.Values{}
-	q.Set("fromImage", image)
+	q.Set("fromImage", fromImage)
+	if tag != "" {
+		q.Set("tag", tag)
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/images/create?"+q.Encode(), nil)
 	if err != nil {
 		return err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("连接 Docker 引擎拉取镜像失败: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var derr struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(b, &derr) == nil && derr.Message != "" {
+			return fmt.Errorf("拉取镜像失败 (%d): %s", resp.StatusCode, derr.Message)
+		}
 		return fmt.Errorf("拉取镜像失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 	// Drain streaming JSON progress until EOF; check for error event.
@@ -704,11 +732,22 @@ func (m *dockerManager) PullImage(ctx context.Context, image string) error {
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		var evt struct {
-			Error string `json:"error"`
+			Error       string `json:"error"`
+			ErrorDetail struct {
+				Message string `json:"message"`
+			} `json:"errorDetail"`
 		}
-		if json.Unmarshal(sc.Bytes(), &evt) == nil && evt.Error != "" {
-			return errors.New(evt.Error)
+		if json.Unmarshal(sc.Bytes(), &evt) == nil {
+			if evt.Error != "" {
+				return errors.New(evt.Error)
+			}
+			if evt.ErrorDetail.Message != "" {
+				return errors.New(evt.ErrorDetail.Message)
+			}
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return fmt.Errorf("拉取镜像流中断: %w", err)
 	}
 	return nil
 }

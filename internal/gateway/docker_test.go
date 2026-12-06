@@ -116,3 +116,22 @@ func TestDockerManagerMockEngine(t *testing.T) {
 		t.Fatalf("expected both single container and compose deploy to call create, got %v", createdNames)
 	}
 }
+
+func TestSplitImageRef(t *testing.T) {
+	cases := []struct {
+		in, img, tag string
+	}{
+		{"gitea/gitea", "gitea/gitea", "latest"},
+		{"nginx:alpine", "nginx", "alpine"},
+		{"ghcr.io/org/app:v1.2", "ghcr.io/org/app", "v1.2"},
+		{"localhost:5000/myimg", "localhost:5000/myimg", "latest"},
+		{"localhost:5000/myimg:dev", "localhost:5000/myimg", "dev"},
+		{"nginx@sha256:abcdef", "nginx@sha256:abcdef", ""},
+	}
+	for _, tc := range cases {
+		img, tag := splitImageRef(tc.in)
+		if img != tc.img || tag != tc.tag {
+			t.Fatalf("splitImageRef(%q) = (%q, %q), want (%q, %q)", tc.in, img, tag, tc.img, tc.tag)
+		}
+	}
+}

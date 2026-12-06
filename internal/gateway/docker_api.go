@@ -5,7 +5,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
+
+func extendDockerWriteDeadline(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
+}
 
 func (a *Admin) dockerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/docker/status", a.requireAuth(a.handleDockerStatus))
@@ -95,6 +100,7 @@ func (a *Admin) handleDockerInspectContainer(w http.ResponseWriter, r *http.Requ
 }
 
 func (a *Admin) handleDockerCreateContainer(w http.ResponseWriter, r *http.Request) {
+	extendDockerWriteDeadline(w)
 	var req DockerContainerCreateReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		apiError(w, 400, "无效的容器创建参数")
@@ -109,6 +115,7 @@ func (a *Admin) handleDockerCreateContainer(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *Admin) handleDockerRecreateContainer(w http.ResponseWriter, r *http.Request) {
+	extendDockerWriteDeadline(w)
 	id := strings.TrimSpace(r.PathValue("id"))
 	var req DockerContainerCreateReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -174,6 +181,7 @@ func (a *Admin) handleDockerReadComposeFile(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *Admin) handleDockerSaveCompose(w http.ResponseWriter, r *http.Request) {
+	extendDockerWriteDeadline(w)
 	var req DockerComposeSaveReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		apiError(w, 400, "无效的 Compose 配置请求")
@@ -217,6 +225,7 @@ func (a *Admin) handleDockerListImages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) handleDockerPullImage(w http.ResponseWriter, r *http.Request) {
+	extendDockerWriteDeadline(w)
 	var body struct {
 		Image string `json:"image"`
 	}

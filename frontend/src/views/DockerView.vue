@@ -287,7 +287,6 @@
           </div>
 
           <div class="card-actions">
-            <span class="service-protocol mono-text">{{ c.compose_project ? 'Compose' : 'Docker' }}</span>
             <div class="action-btn-group">
               <button type="button" class="btn btn-ghost btn-sm" @click="openLogs(c)">
                 <Terminal :size="13" /> 日志
@@ -459,9 +458,9 @@
             </div>
           </div>
           <div class="pull-row">
-            <input v-model.trim="pullImageName" type="text" class="form-input mono-text" placeholder="拉取新镜像，例如 nginx:alpine" />
+            <input v-model.trim="pullImageName" type="text" class="form-input mono-text" placeholder="输入镜像名，如 gitea/gitea:latest" @keyup.enter="pullImageName && !resBusy && !status.read_only && pullImage(pullImageName)" />
             <button type="button" class="btn btn-primary btn-sm" :disabled="!pullImageName || resBusy || status.read_only" @click="pullImage(pullImageName)">
-              拉取
+              {{ resBusy ? '拉取中…' : '拉取' }}
             </button>
           </div>
           <div class="res-list">
@@ -483,6 +482,7 @@
                 </button>
               </div>
             </div>
+            <div v-if="!images.length" class="res-empty">暂无本地镜像，可在上方输入镜像名拉取（未写标签默认拉取 :latest）</div>
           </div>
         </SpotlightCard>
 
@@ -539,6 +539,7 @@
                 <Trash2 :size="13" />
               </button>
             </div>
+            <div v-if="!volumes.length" class="res-empty">暂无数据卷</div>
           </div>
         </SpotlightCard>
       </div>
@@ -1510,6 +1511,7 @@ onBeforeUnmount(() => { stopInstallPolling() })
 
 <style scoped>
 .docker-page { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.docker-page > .hub-tabs { align-self: flex-start; }
 .hub-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .head-right { display: flex; align-items: center; gap: 8px; }
 .engine-pill {
@@ -1522,8 +1524,9 @@ onBeforeUnmount(() => { stopInstallPolling() })
 .engine-pill.warn .status-dot { background: var(--warn); }
 
 .tab-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.summary-strip {
-  padding: 16px 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+.summary-strip { padding: 16px 18px; }
+.summary-strip :deep(.card-inner) {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
 }
 .summary-item { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .summary-icon {
@@ -1552,11 +1555,18 @@ onBeforeUnmount(() => { stopInstallPolling() })
 .search-box {
   display: flex; align-items: center; gap: 7px; padding: 0 11px; height: 34px; width: 240px;
   border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--input-bg); color: var(--muted);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
-.search-box input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 12.5px; color: var(--ink); }
+.search-box:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12); }
+.search-box input {
+  flex: 1; min-width: 0; width: 100%; height: 100%; min-height: 0; padding: 0; margin: 0;
+  border: 0 !important; border-radius: 0; box-shadow: none !important;
+  background: transparent !important; font-size: 12.5px; color: var(--ink);
+}
 
 .containers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
-.container-card { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.container-card { padding: 18px; min-width: 0; }
+.container-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 12px; }
 .container-card.inactive { opacity: 0.72; }
 .card-head { display: flex; align-items: center; gap: 12px; }
 .app-icon-wrap {
@@ -1580,15 +1590,15 @@ onBeforeUnmount(() => { stopInstallPolling() })
 .service-fact { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); }
 .fact-val { color: var(--ink); }
 .card-actions {
-  margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  margin-top: auto; display: flex; align-items: center; justify-content: flex-end; gap: 6px;
   border-top: 1px solid var(--line); padding-top: 9px;
 }
-.service-protocol { font-size: 11.5px; color: var(--muted); }
-.action-btn-group { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px 4px; margin-inline-start: auto; }
+.action-btn-group { width: 100%; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px 4px; }
 .card-actions .btn-sm { padding: 4px 7px; }
 
 /* Install panel */
-.install-panel, .disconnected-panel { padding: 22px; display: flex; flex-direction: column; gap: 18px; }
+.install-panel, .disconnected-panel { padding: 22px; }
+.install-panel :deep(.card-inner), .disconnected-panel :deep(.card-inner) { display: flex; flex-direction: column; gap: 18px; }
 .install-head, .disconnected-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .install-title-row { display: flex; align-items: flex-start; gap: 14px; max-width: 720px; }
 .install-icon {
@@ -1633,7 +1643,8 @@ onBeforeUnmount(() => { stopInstallPolling() })
 .stack-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-secondary); }
 .tag-readonly { font-size: 11px; color: var(--warn); }
 .stack-empty { padding: 20px; text-align: center; font-size: 12.5px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius-md); }
-.compose-editor-card { padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.compose-editor-card { padding: 18px; min-width: 0; }
+.compose-editor-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 14px; }
 .editor-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 .editor-title h2 { margin: 0; font-size: 15px; }
 .editor-tabs { display: flex; gap: 6px; }
@@ -1646,12 +1657,18 @@ onBeforeUnmount(() => { stopInstallPolling() })
 /* Resources & Settings */
 .resources-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
-.res-card, .settings-card { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.res-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.res-head h2 { margin: 0; font-size: 14.5px; }
-.pull-row { display: flex; gap: 8px; }
-.pull-row .form-input { flex: 1; min-width: 0; }
+.res-card, .settings-card { padding: 18px; min-width: 0; }
+.res-card :deep(.card-inner), .settings-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 12px; }
+.res-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.res-head h2 { margin: 0; font-size: 14.5px; display: inline-flex; align-items: baseline; gap: 6px; }
+.pull-row { display: flex; align-items: stretch; gap: 8px; }
+.pull-row .form-input { flex: 1; min-width: 0; height: 36px; padding: 6px 10px; }
+.pull-row .btn { flex-shrink: 0; height: 36px; padding: 0 14px; }
 .res-list { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
+.res-empty {
+  padding: 18px 12px; text-align: center; font-size: 12px; color: var(--muted);
+  border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--strip-bg);
+}
 .res-row {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--strip-bg);
@@ -1676,7 +1693,8 @@ onBeforeUnmount(() => { stopInstallPolling() })
 }
 .muted-text { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
 .muted-small { font-size: 11.5px; color: var(--muted); font-weight: 400; }
-.empty-card { padding: 48px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted); }
+.empty-card { padding: 48px 20px; text-align: center; color: var(--muted); }
+.empty-card :deep(.card-inner) { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .muted-icon { opacity: 0.55; }
 
 /* Modals */
@@ -1706,11 +1724,12 @@ onBeforeUnmount(() => { stopInstallPolling() })
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 1080px) {
-  .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary-strip :deep(.card-inner) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .install-grid, .compose-layout, .resources-grid, .settings-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .summary-strip { grid-template-columns: minmax(0, 1fr); }
+  .docker-page > .hub-tabs { align-self: stretch; }
+  .summary-strip :deep(.card-inner) { grid-template-columns: minmax(0, 1fr); }
   .form-grid-2 { grid-template-columns: minmax(0, 1fr); }
   .search-box { width: 100%; }
   .filter-tools { width: 100%; }
