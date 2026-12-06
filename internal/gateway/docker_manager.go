@@ -32,6 +32,7 @@ type DockerConfig struct {
 	Endpoint     string   `json:"endpoint"`
 	ComposeRoots []string `json:"compose_roots"`
 	ReadOnly     bool     `json:"read_only"`
+	PullProxy    string   `json:"pull_proxy,omitempty"`
 }
 
 type DockerHostInfo struct {
@@ -54,6 +55,7 @@ type DockerStatus struct {
 	Mode            string         `json:"mode"` // "linux-host" | "docker-mount" | "remote" | "other"
 	Endpoint        string         `json:"endpoint"`
 	ReadOnly        bool           `json:"read_only"`
+	PullProxy       string         `json:"pull_proxy,omitempty"`
 	EngineVersion   string         `json:"engine_version,omitempty"`
 	APIVersion      string         `json:"api_version,omitempty"`
 	ContainersTotal int            `json:"containers_total"`
@@ -190,10 +192,42 @@ func (m *dockerManager) loadConfig() {
 	m.cfg = normalizeDockerConfig(cfg)
 }
 
+func normalizeDockerPullProxy(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(s, " \t\r\n@#?") {
+		return "", errors.New("镜像拉取代理地址包含非法字符")
+	}
+	if strings.Contains(s, "://") {
+		u, err := url.Parse(s)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return "", errors.New("镜像拉取代理地址格式无效，请填写如 https://docker.1ms.run 或 docker.1ms.run")
+		}
+		s = u.Host + strings.TrimRight(u.Path, "/")
+	} else {
+		s = strings.TrimRight(strings.TrimLeft(s, "/"), "/")
+	}
+	host := s
+	if idx := strings.Index(host, "/"); idx > 0 {
+		host = host[:idx]
+	}
+	if host == "" || (!strings.Contains(host, ".") && !strings.Contains(host, ":") && host != "localhost") {
+		return "", errors.New("镜像拉取代理地址格式无效，请填写域名或主机地址（如 docker.1ms.run）")
+	}
+	return s, nil
+}
+
 func normalizeDockerConfig(cfg DockerConfig) DockerConfig {
 	cfg.Endpoint = strings.TrimSpace(cfg.Endpoint)
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = defaultDockerEndpoint
+	}
+	if proxy, err := normalizeDockerPullProxy(cfg.PullProxy); err == nil {
+		cfg.PullProxy = proxy
+	} else {
+		cfg.PullProxy = strings.TrimSpace(cfg.PullProxy)
 	}
 	seen := map[string]struct{}{}
 	roots := make([]string, 0, len(cfg.ComposeRoots))
@@ -228,6 +262,11 @@ func (m *dockerManager) GetConfig() DockerConfig {
 }
 
 func (m *dockerManager) SaveConfig(cfg DockerConfig) (DockerConfig, error) {
+	proxy, err := normalizeDockerPullProxy(cfg.PullProxy)
+	if err != nil {
+		return DockerConfig{}, err
+	}
+	cfg.PullProxy = proxy
 	cfg = normalizeDockerConfig(cfg)
 	if !strings.HasPrefix(cfg.Endpoint, "unix://") && !strings.HasPrefix(cfg.Endpoint, "http://") && !strings.HasPrefix(cfg.Endpoint, "https://") {
 		return DockerConfig{}, errors.New("Docker 接入地址必须以 unix://、http:// 或 https:// 开头")
@@ -423,6 +462,7 @@ func (m *dockerManager) Status(ctx context.Context, overrideEndpoint string) Doc
 		Mode:         mode,
 		Endpoint:     ep,
 		ReadOnly:     cfg.ReadOnly,
+		PullProxy:    cfg.PullProxy,
 		ComposeRoots: cfg.ComposeRoots,
 		Host:         host,
 	}
@@ -691,22 +731,340 @@ func splitImageRef(image string) (fromImage, tag string) {
 	return image, "latest"
 }
 
+type DockerPullLayerProgress struct {
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Current int64  `json:"current,omitempty"`
+	Total   int64  `json:"total,omitempty"`
+	Percent int    `json:"percent"`
+}
+
+type DockerPullProgress struct {
+	Image           string                    `json:"image"`
+	UsedProxy       string                    `json:"used_proxy,omitempty"`
+	Phase           string                    `json:"phase"`
+	Message         string                    `json:"message"`
+	Percent         int                       `json:"percent"`
+	DownloadedBytes int64                     `json:"downloaded_bytes"`
+	TotalBytes      int64                     `json:"total_bytes"`
+	LayersDone      int                       `json:"layers_done"`
+	LayersTotal     int                       `json:"layers_total"`
+	Layers          []DockerPullLayerProgress `json:"layers,omitempty"`
+	Done            bool                      `json:"done,omitempty"`
+}
+
+// applyPullProxy rewrites Docker Hub image references to go through the configured pull proxy.
+// Non-Docker-Hub registries (e.g. ghcr.io, quay.io, localhost:5000) are left untouched.
+func applyPullProxy(fromImage, pullProxy string) (proxiedFrom, usedProxy string) {
+	fromImage = strings.TrimSpace(fromImage)
+	pullProxy = strings.TrimSpace(pullProxy)
+	if fromImage == "" || pullProxy == "" {
+		return fromImage, ""
+	}
+	if strings.HasPrefix(fromImage, pullProxy+"/") {
+		return fromImage, pullProxy
+	}
+	slashIdx := strings.Index(fromImage, "/")
+	if slashIdx < 0 {
+		// Official Docker Hub image without namespace, e.g. "nginx"
+		return pullProxy + "/library/" + fromImage, pullProxy
+	}
+	firstSeg := fromImage[:slashIdx]
+	rest := fromImage[slashIdx+1:]
+	switch firstSeg {
+	case "docker.io", "index.docker.io", "registry-1.docker.io":
+		if !strings.Contains(rest, "/") {
+			return pullProxy + "/library/" + rest, pullProxy
+		}
+		return pullProxy + "/" + rest, pullProxy
+	}
+	if strings.Contains(firstSeg, ".") || strings.Contains(firstSeg, ":") || firstSeg == "localhost" {
+		// Explicit third-party or private registry; do not rewrite.
+		return fromImage, ""
+	}
+	// Docker Hub namespaced image, e.g. "gitea/gitea"
+	return pullProxy + "/" + fromImage, pullProxy
+}
+
+type pullLayerState struct {
+	id         string
+	status     string
+	dlCurrent  int64
+	dlTotal    int64
+	exCurrent  int64
+	exTotal    int64
+	completed  bool
+	alreadyHad bool
+	order      int
+}
+
+type dockerPullTracker struct {
+	image      string
+	usedProxy  string
+	layers     map[string]*pullLayerState
+	nextOrder  int
+	lastStatus string
+}
+
+func newDockerPullTracker(image, usedProxy string) *dockerPullTracker {
+	return &dockerPullTracker{
+		image:     image,
+		usedProxy: usedProxy,
+		layers:    make(map[string]*pullLayerState),
+	}
+}
+
+func (t *dockerPullTracker) update(id, status string, current, total int64) (statusChanged bool) {
+	status = strings.TrimSpace(status)
+	id = strings.TrimSpace(id)
+	if status != "" {
+		t.lastStatus = status
+	}
+	if id == "" || strings.HasPrefix(status, "Pulling from ") {
+		return status != ""
+	}
+	layer, ok := t.layers[id]
+	if !ok {
+		layer = &pullLayerState{id: id, order: t.nextOrder}
+		t.nextOrder++
+		t.layers[id] = layer
+		statusChanged = true
+	}
+	if layer.status != status {
+		layer.status = status
+		statusChanged = true
+	}
+	switch status {
+	case "Downloading":
+		if total > 0 {
+			layer.dlTotal = total
+		}
+		if current >= 0 {
+			layer.dlCurrent = current
+			if layer.dlTotal > 0 && layer.dlCurrent > layer.dlTotal {
+				layer.dlCurrent = layer.dlTotal
+			}
+		}
+	case "Verifying Checksum", "Download complete":
+		if layer.dlTotal > 0 {
+			layer.dlCurrent = layer.dlTotal
+		}
+	case "Extracting":
+		if layer.dlTotal > 0 {
+			layer.dlCurrent = layer.dlTotal
+		}
+		if total > 0 {
+			layer.exTotal = total
+		}
+		if current >= 0 {
+			layer.exCurrent = current
+			if layer.exTotal > 0 && layer.exCurrent > layer.exTotal {
+				layer.exCurrent = layer.exTotal
+			}
+		}
+	case "Pull complete":
+		layer.completed = true
+		if layer.dlTotal > 0 {
+			layer.dlCurrent = layer.dlTotal
+		}
+		if layer.exTotal > 0 {
+			layer.exCurrent = layer.exTotal
+		}
+	case "Already exists":
+		layer.completed = true
+		layer.alreadyHad = true
+	}
+	return statusChanged
+}
+
+func (t *dockerPullTracker) snapshot() DockerPullProgress {
+	var dlCurrent, dlTotal, exCurrent, exTotal int64
+	layersTotal := len(t.layers)
+	layersDone := 0
+	downloadingCount := 0
+	extractingCount := 0
+
+	ordered := make([]*pullLayerState, 0, len(t.layers))
+	for _, l := range t.layers {
+		ordered = append(ordered, l)
+		if l.completed {
+			layersDone++
+		}
+		if l.status == "Downloading" {
+			downloadingCount++
+		} else if l.status == "Extracting" {
+			extractingCount++
+		}
+		dlCurrent += l.dlCurrent
+		dlTotal += l.dlTotal
+		if l.exTotal > 0 {
+			exCurrent += l.exCurrent
+			exTotal += l.exTotal
+		} else if l.completed && l.dlTotal > 0 {
+			exCurrent += l.dlTotal
+			exTotal += l.dlTotal
+		}
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].order < ordered[j].order })
+
+	percent := 0
+	if layersTotal > 0 && layersDone == layersTotal {
+		percent = 99
+	} else if dlTotal > 0 {
+		dlRatio := float64(dlCurrent) / float64(dlTotal)
+		if dlRatio > 1 {
+			dlRatio = 1
+		}
+		exRatio := 0.0
+		if exTotal > 0 {
+			exRatio = float64(exCurrent) / float64(exTotal)
+			if exRatio > 1 {
+				exRatio = 1
+			}
+		}
+		// Weight: 75% download, 25% extract, capped at 99 until engine finishes.
+		p := int(dlRatio*75.0 + exRatio*24.0)
+		if p > 99 {
+			p = 99
+		}
+		if p < 1 && dlCurrent > 0 {
+			p = 1
+		}
+		percent = p
+	} else if layersTotal > 0 {
+		percent = int(float64(layersDone) / float64(layersTotal) * 95.0)
+	}
+
+	phase := "pulling"
+	msg := t.lastStatus
+	switch {
+	case downloadingCount > 0:
+		phase = "downloading"
+		msg = fmt.Sprintf("正在下载镜像层 (%d/%d 层已完成)", layersDone, layersTotal)
+	case extractingCount > 0:
+		phase = "extracting"
+		msg = fmt.Sprintf("正在解压镜像层 (%d/%d 层已完成)", layersDone, layersTotal)
+	case layersTotal > 0 && layersDone == layersTotal:
+		phase = "verifying"
+		msg = "镜像层已就绪，正在校验与完成…"
+	case layersTotal > 0:
+		msg = fmt.Sprintf("正在准备镜像层 (%d/%d)", layersDone, layersTotal)
+	case msg == "":
+		phase = "resolving"
+		msg = "正在连接镜像仓库并解析清单…"
+	}
+
+	layerItems := make([]DockerPullLayerProgress, 0, len(ordered))
+	for _, l := range ordered {
+		lp := DockerPullLayerProgress{
+			ID:     l.id,
+			Status: translatePullLayerStatus(l.status),
+		}
+		switch l.status {
+		case "Downloading":
+			lp.Current = l.dlCurrent
+			lp.Total = l.dlTotal
+			if l.dlTotal > 0 {
+				lp.Percent = int(float64(l.dlCurrent) / float64(l.dlTotal) * 100.0)
+			}
+		case "Extracting":
+			lp.Current = l.exCurrent
+			lp.Total = l.exTotal
+			if l.exTotal > 0 {
+				lp.Percent = int(float64(l.exCurrent) / float64(l.exTotal) * 100.0)
+			}
+		case "Pull complete", "Already exists":
+			lp.Percent = 100
+		case "Verifying Checksum", "Download complete":
+			lp.Current = l.dlTotal
+			lp.Total = l.dlTotal
+			lp.Percent = 100
+		}
+		layerItems = append(layerItems, lp)
+	}
+
+	return DockerPullProgress{
+		Image:           t.image,
+		UsedProxy:       t.usedProxy,
+		Phase:           phase,
+		Message:         msg,
+		Percent:         percent,
+		DownloadedBytes: dlCurrent,
+		TotalBytes:      dlTotal,
+		LayersDone:      layersDone,
+		LayersTotal:     layersTotal,
+		Layers:          layerItems,
+	}
+}
+
+func translatePullLayerStatus(status string) string {
+	switch status {
+	case "Pulling fs layer":
+		return "准备中"
+	case "Waiting":
+		return "等待中"
+	case "Downloading":
+		return "下载中"
+	case "Verifying Checksum":
+		return "校验中"
+	case "Download complete":
+		return "已下载"
+	case "Extracting":
+		return "解压中"
+	case "Pull complete":
+		return "已完成"
+	case "Already exists":
+		return "已存在"
+	default:
+		return status
+	}
+}
+
 func (m *dockerManager) PullImage(ctx context.Context, image string) error {
-	if m.GetConfig().ReadOnly {
+	return m.PullImageWithProgress(ctx, image, nil)
+}
+
+func (m *dockerManager) PullImageWithProgress(ctx context.Context, image string, onProgress func(DockerPullProgress)) error {
+	cfg := m.GetConfig()
+	if cfg.ReadOnly {
 		return errors.New("当前 Docker 管理处于只读模式，禁止拉取镜像")
 	}
-	fromImage, tag := splitImageRef(image)
-	if fromImage == "" {
+	origFrom, origTag := splitImageRef(image)
+	if origFrom == "" {
 		return errors.New("镜像名称不能为空")
 	}
+	displayImage := origFrom
+	if origTag != "" {
+		displayImage = origFrom + ":" + origTag
+	}
+	pullFrom, usedProxy := applyPullProxy(origFrom, cfg.PullProxy)
+
+	emit := func(p DockerPullProgress) {
+		if onProgress != nil {
+			onProgress(p)
+		}
+	}
+
+	initMsg := "正在连接镜像仓库并解析清单…"
+	if usedProxy != "" {
+		initMsg = fmt.Sprintf("正在经由拉取代理 %s 解析镜像清单…", usedProxy)
+	}
+	emit(DockerPullProgress{
+		Image:     displayImage,
+		UsedProxy: usedProxy,
+		Phase:     "resolving",
+		Message:   initMsg,
+		Percent:   0,
+	})
+
 	client, base, err := m.httpClient("", 10*time.Minute)
 	if err != nil {
 		return err
 	}
 	q := url.Values{}
-	q.Set("fromImage", fromImage)
-	if tag != "" {
-		q.Set("tag", tag)
+	q.Set("fromImage", pullFrom)
+	if origTag != "" {
+		q.Set("tag", origTag)
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/images/create?"+q.Encode(), nil)
 	if err != nil {
@@ -727,11 +1085,21 @@ func (m *dockerManager) PullImage(ctx context.Context, image string) error {
 		}
 		return fmt.Errorf("拉取镜像失败 (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
-	// Drain streaming JSON progress until EOF; check for error event.
+
+	tracker := newDockerPullTracker(displayImage, usedProxy)
+	lastEmit := time.Time{}
+
+	// Drain streaming JSON progress until EOF; emit progress & check for error event.
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		var evt struct {
+			ID             string `json:"id"`
+			Status         string `json:"status"`
+			ProgressDetail struct {
+				Current int64 `json:"current"`
+				Total   int64 `json:"total"`
+			} `json:"progressDetail"`
 			Error       string `json:"error"`
 			ErrorDetail struct {
 				Message string `json:"message"`
@@ -744,11 +1112,47 @@ func (m *dockerManager) PullImage(ctx context.Context, image string) error {
 			if evt.ErrorDetail.Message != "" {
 				return errors.New(evt.ErrorDetail.Message)
 			}
+			changed := tracker.update(evt.ID, evt.Status, evt.ProgressDetail.Current, evt.ProgressDetail.Total)
+			if onProgress != nil && (changed || time.Since(lastEmit) >= 120*time.Millisecond) {
+				emit(tracker.snapshot())
+				lastEmit = time.Now()
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return fmt.Errorf("拉取镜像流中断: %w", err)
 	}
+
+	// When pulled via proxy mirror, tag back to the original image reference and remove the mirror alias.
+	if usedProxy != "" && pullFrom != origFrom && !strings.Contains(origFrom, "@") {
+		proxiedRef := pullFrom
+		if origTag != "" {
+			proxiedRef = pullFrom + ":" + origTag
+		}
+		snap := tracker.snapshot()
+		snap.Phase = "tagging"
+		snap.Message = "正在标记为原始镜像名称…"
+		snap.Percent = 99
+		emit(snap)
+
+		tagQ := url.Values{}
+		tagQ.Set("repo", origFrom)
+		if origTag != "" {
+			tagQ.Set("tag", origTag)
+		}
+		if err := m.doJSON(ctx, "POST", "/images/"+url.PathEscape(proxiedRef)+"/tag?"+tagQ.Encode(), nil, nil); err != nil {
+			return fmt.Errorf("镜像已通过代理拉取，但打标回原镜像名失败: %w", err)
+		}
+		// Remove extra proxy repo tag without pruning layers (best effort).
+		_ = m.doJSON(ctx, "DELETE", "/images/"+url.PathEscape(proxiedRef)+"?noprune=1", nil, nil)
+	}
+
+	finalSnap := tracker.snapshot()
+	finalSnap.Phase = "done"
+	finalSnap.Message = "镜像拉取完成"
+	finalSnap.Percent = 100
+	finalSnap.Done = true
+	emit(finalSnap)
 	return nil
 }
 

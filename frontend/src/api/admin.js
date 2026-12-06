@@ -1,4 +1,4 @@
-import { request } from './client'
+import { request, requestStream } from './client'
 
 function queryPath(path, params) {
   const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== '' && value != null))
@@ -172,6 +172,9 @@ export const adminApi = {
   dockerValidateCompose: (yaml) => request('/api/docker/compose/validate', { method: 'POST', body: { yaml } }),
   dockerImages: (signal) => request('/api/docker/images', { signal }),
   dockerPullImage: (image) => request('/api/docker/images/pull', { method: 'POST', body: { image } }),
+  dockerPullImageStream: (image, { onEvent, signal } = {}) => requestStream('/api/docker/images/pull', {
+    method: 'POST', body: { image }, onEvent, signal
+  }),
   dockerPruneImages: () => request('/api/docker/images/prune', { method: 'POST', body: {} }),
   dockerRemoveImage: (id) => request(`/api/docker/images/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} }),
   dockerNetworks: (signal) => request('/api/docker/networks', { signal }),

@@ -458,10 +458,55 @@
             </div>
           </div>
           <div class="pull-row">
-            <input v-model.trim="pullImageName" type="text" class="form-input mono-text" placeholder="输入镜像名，如 gitea/gitea:latest" @keyup.enter="pullImageName && !resBusy && !status.read_only && pullImage(pullImageName)" />
-            <button type="button" class="btn btn-primary btn-sm" :disabled="!pullImageName || resBusy || status.read_only" @click="pullImage(pullImageName)">
-              {{ resBusy ? '拉取中…' : '拉取' }}
+            <input v-model.trim="pullImageName" type="text" class="form-input mono-text" placeholder="输入镜像名，如 gitea/gitea:latest" @keyup.enter="pullImageName && !pullState.active && !resBusy && !status.read_only && pullImage(pullImageName)" />
+            <button type="button" class="btn btn-primary btn-sm" :disabled="!pullImageName || pullState.active || resBusy || status.read_only" @click="pullImage(pullImageName)">
+              {{ pullState.active ? (pullState.percent > 0 ? `${pullState.percent}%` : '拉取中…') : '拉取' }}
             </button>
+          </div>
+          <div class="pull-proxy-bar">
+            <span v-if="status.pull_proxy" class="muted-small">
+              拉取代理：<span class="mono-text proxy-tag">{{ status.pull_proxy }}</span>
+            </span>
+            <span v-else class="muted-small">当前直连 Docker Hub 拉取</span>
+            <button type="button" class="link-btn" @click="goTab('settings')">
+              {{ status.pull_proxy ? '修改代理' : '配置拉取代理' }}
+            </button>
+          </div>
+          <div v-if="pullState.active || pullState.error" class="pull-progress-box" :class="{ 'is-error': !!pullState.error }">
+            <div class="pull-progress-head">
+              <div class="pull-progress-title">
+                <span class="mono-text pull-image-name" :title="pullState.image">{{ pullState.image }}</span>
+                <span v-if="pullState.usedProxy" class="badge badge-info">经由 {{ pullState.usedProxy }}</span>
+              </div>
+              <div class="pull-progress-right">
+                <span v-if="!pullState.error" class="mono-text pull-pct">{{ pullState.percent }}%</span>
+                <button v-if="pullState.active" type="button" class="btn btn-ghost btn-sm" @click="cancelPullImage">取消</button>
+                <button v-else type="button" class="btn btn-ghost btn-sm" @click="clearPullState"><X :size="13" /></button>
+              </div>
+            </div>
+            <div v-if="!pullState.error" class="pull-bar-track">
+              <div
+                class="pull-bar-fill"
+                :class="{ 'is-indeterminate': pullState.active && pullState.percent === 0 }"
+                :style="{ width: `${pullState.percent}%` }"
+              />
+            </div>
+            <div class="pull-progress-meta">
+              <span :class="pullState.error ? 'text-bad' : 'muted-small'">{{ pullState.error || pullState.message }}</span>
+              <span v-if="!pullState.error && pullState.totalBytes > 0" class="mono-text muted-small">
+                {{ formatBytes(pullState.downloadedBytes) }} / {{ formatBytes(pullState.totalBytes) }}
+              </span>
+            </div>
+            <div v-if="!pullState.error && pullState.layers.length" class="pull-layers">
+              <div v-for="layer in pullState.layers" :key="layer.id" class="pull-layer-row">
+                <span class="mono-text layer-id">{{ layer.id.slice(0, 12) }}</span>
+                <span class="layer-status">{{ layer.status }}</span>
+                <div class="layer-bar-track">
+                  <div class="layer-bar-fill" :style="{ width: `${layer.percent}%` }" />
+                </div>
+                <span class="mono-text layer-pct">{{ layer.percent }}%</span>
+              </div>
+            </div>
           </div>
           <div class="res-list">
             <div v-for="img in images" :key="img.id" class="res-row">
@@ -560,6 +605,24 @@
               <span>Docker Socket / API 接入地址</span>
               <input v-model.trim="cfgDraft.endpoint" class="form-input mono-text" required placeholder="unix:///var/run/docker.sock" />
               <span class="muted-small">支持本地 <span class="mono-text">unix:///var/run/docker.sock</span> 或 <span class="mono-text">http(s)://</span>（如 docker-socket-proxy）</span>
+            </label>
+            <label class="field-label">
+              <span>镜像拉取加速代理（Registry Mirror，可选）</span>
+              <input v-model.trim="cfgDraft.pull_proxy" class="form-input mono-text" placeholder="留空直连 Docker Hub，例如 https://docker.1ms.run" />
+              <div class="proxy-presets">
+                <span class="muted-small">快捷填入：</span>
+                <button
+                  v-for="preset in pullProxyPresets"
+                  :key="preset.value"
+                  type="button"
+                  class="preset-chip mono-text"
+                  :class="{ active: cfgDraft.pull_proxy === preset.value }"
+                  @click="cfgDraft.pull_proxy = preset.value"
+                >
+                  {{ preset.label }}
+                </button>
+              </div>
+              <span class="muted-small">仅对 Docker Hub 镜像（如 <span class="mono-text">nginx</span>、<span class="mono-text">gitea/gitea:latest</span>）自动走代理加速，拉取完成后自动回标原镜像名；不影响 <span class="mono-text">ghcr.io</span> 等第三方或私有仓库。</span>
             </label>
             <label class="field-label">
               <span>Compose 配置文件白名单根目录（每行一个绝对路径）</span>
@@ -904,8 +967,30 @@ const volumes = ref([])
 const pullImageName = ref('')
 const newNetworkName = ref('')
 const resBusy = ref(false)
+const pullState = reactive({
+  active: false,
+  image: '',
+  usedProxy: '',
+  phase: '',
+  message: '',
+  percent: 0,
+  downloadedBytes: 0,
+  totalBytes: 0,
+  layersDone: 0,
+  layersTotal: 0,
+  layers: [],
+  error: ''
+})
+let pullAbortController = null
 
-const cfgDraft = reactive({ endpoint: 'unix:///var/run/docker.sock', rootsText: '/opt/stacks', read_only: false })
+const pullProxyPresets = [
+  { label: 'docker.1ms.run', value: 'docker.1ms.run' },
+  { label: 'docker.m.daocloud.io', value: 'docker.m.daocloud.io' },
+  { label: 'hub.rat.dev', value: 'hub.rat.dev' },
+  { label: '直连（清空）', value: '' }
+]
+
+const cfgDraft = reactive({ endpoint: 'unix:///var/run/docker.sock', rootsText: '/opt/stacks', read_only: false, pull_proxy: '' })
 const cfgBusy = ref(false)
 
 // Host Linux one-click installer state
@@ -981,6 +1066,7 @@ async function loadStatusAndConfig() {
   cfgDraft.endpoint = cfg.endpoint || 'unix:///var/run/docker.sock'
   cfgDraft.rootsText = (cfg.compose_roots || ['/opt/stacks']).join('\n')
   cfgDraft.read_only = !!cfg.read_only
+  cfgDraft.pull_proxy = cfg.pull_proxy || ''
 }
 
 async function loadContainers() {
@@ -1344,17 +1430,74 @@ async function submitQuickProxy() {
 }
 
 // ==================== Images / Networks / Volumes Actions ====================
+function clearPullState() {
+  pullState.active = false
+  pullState.image = ''
+  pullState.usedProxy = ''
+  pullState.phase = ''
+  pullState.message = ''
+  pullState.percent = 0
+  pullState.downloadedBytes = 0
+  pullState.totalBytes = 0
+  pullState.layersDone = 0
+  pullState.layersTotal = 0
+  pullState.layers = []
+  pullState.error = ''
+}
+
+function cancelPullImage() {
+  if (pullAbortController) {
+    pullAbortController.abort()
+    pullAbortController = null
+  }
+}
+
 async function pullImage(name) {
-  resBusy.value = true
+  const target = (name || '').trim()
+  if (!target || pullState.active) return
+  cancelPullImage()
+  clearPullState()
+  pullState.active = true
+  pullState.image = target
+  pullState.phase = 'resolving'
+  pullState.message = '正在连接镜像仓库并解析清单…'
+  pullAbortController = new AbortController()
   try {
-    await adminApi.dockerPullImage(name)
-    toast.success(`镜像 ${name} 拉取完成`)
+    await adminApi.dockerPullImageStream(target, {
+      signal: pullAbortController.signal,
+      onEvent(eventName, payload) {
+        if (!payload) return
+        if (eventName === 'progress' || eventName === 'done') {
+          if (payload.image) pullState.image = payload.image
+          pullState.usedProxy = payload.used_proxy || pullState.usedProxy
+          if (payload.phase) pullState.phase = payload.phase
+          if (payload.message) pullState.message = payload.message
+          if (typeof payload.percent === 'number') {
+            pullState.percent = Math.max(0, Math.min(100, Math.round(payload.percent)))
+          }
+          if (typeof payload.downloaded_bytes === 'number') pullState.downloadedBytes = payload.downloaded_bytes
+          if (typeof payload.total_bytes === 'number') pullState.totalBytes = payload.total_bytes
+          if (typeof payload.layers_done === 'number') pullState.layersDone = payload.layers_done
+          if (typeof payload.layers_total === 'number') pullState.layersTotal = payload.layers_total
+          if (Array.isArray(payload.layers)) pullState.layers = payload.layers
+        }
+      }
+    })
+    toast.success(`镜像 ${pullState.image || target} 拉取完成`)
     pullImageName.value = ''
+    clearPullState()
     await loadResources()
   } catch (err) {
-    toast.error(err.message)
+    if (err.name === 'AbortError') {
+      toast.info('已取消镜像拉取')
+      clearPullState()
+    } else {
+      pullState.active = false
+      pullState.error = err.message || '镜像拉取失败'
+      toast.error(pullState.error)
+    }
   } finally {
-    resBusy.value = false
+    pullAbortController = null
   }
 }
 
@@ -1447,7 +1590,8 @@ async function saveDockerConfig() {
     await adminApi.saveDockerConfig({
       endpoint: cfgDraft.endpoint,
       compose_roots: splitLines(cfgDraft.rootsText),
-      read_only: cfgDraft.read_only
+      read_only: cfgDraft.read_only,
+      pull_proxy: cfgDraft.pull_proxy
     })
     toast.success('Docker 接入配置已保存')
     await refreshAll()
@@ -1506,7 +1650,7 @@ async function copyMountSnippet() {
 }
 
 onMounted(() => { refreshAll() })
-onBeforeUnmount(() => { stopInstallPolling() })
+onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 </script>
 
 <style scoped>
@@ -1664,6 +1808,76 @@ onBeforeUnmount(() => { stopInstallPolling() })
 .pull-row { display: flex; align-items: stretch; gap: 8px; }
 .pull-row .form-input { flex: 1; min-width: 0; height: 36px; padding: 6px 10px; }
 .pull-row .btn { flex-shrink: 0; height: 36px; padding: 0 14px; }
+.pull-proxy-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin-top: -4px; padding: 0 2px;
+}
+.proxy-tag { color: var(--brand); font-weight: 600; }
+.link-btn {
+  border: 0; background: transparent; padding: 0; color: var(--brand);
+  font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.link-btn:hover { text-decoration: underline; }
+.pull-progress-box {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 11px 12px; border-radius: var(--radius-sm);
+  border: 1px solid rgba(59, 130, 246, 0.3); background: rgba(59, 130, 246, 0.06);
+}
+.pull-progress-box.is-error {
+  border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.06);
+}
+.pull-progress-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.pull-progress-title {
+  display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; flex-wrap: wrap;
+}
+.pull-image-name {
+  font-size: 12px; font-weight: 600; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.pull-progress-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.pull-pct { font-size: 13px; font-weight: 700; color: var(--brand); }
+.pull-bar-track {
+  position: relative; width: 100%; height: 6px; border-radius: 999px;
+  background: var(--line); overflow: hidden;
+}
+.pull-bar-fill {
+  height: 100%; border-radius: 999px; background: var(--brand);
+  transition: width 0.22s ease;
+}
+.pull-bar-fill.is-indeterminate {
+  width: 35% !important;
+  animation: pull-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes pull-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+.pull-progress-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.pull-layers {
+  display: flex; flex-direction: column; gap: 5px; max-height: 136px; overflow-y: auto;
+  padding-top: 6px; border-top: 1px dashed var(--line);
+}
+.pull-layer-row {
+  display: grid; grid-template-columns: 76px 52px minmax(0, 1fr) 36px;
+  align-items: center; gap: 6px; font-size: 11px; color: var(--muted);
+}
+.layer-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-secondary); }
+.layer-bar-track { height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.layer-bar-fill { height: 100%; border-radius: 999px; background: var(--brand); transition: width 0.2s ease; }
+.layer-pct { text-align: right; color: var(--ink-secondary); }
+.proxy-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.preset-chip {
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--strip-bg); color: var(--ink-secondary); font-size: 11px; cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.preset-chip:hover { border-color: var(--brand); color: var(--brand); }
+.preset-chip.active { border-color: var(--brand); background: rgba(59, 130, 246, 0.12); color: var(--brand); }
 .res-list { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
 .res-empty {
   padding: 18px 12px; text-align: center; font-size: 12px; color: var(--muted);

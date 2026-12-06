@@ -135,3 +135,116 @@ func TestSplitImageRef(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeAndApplyPullProxy(t *testing.T) {
+	p, err := normalizeDockerPullProxy("https://docker.1ms.run/")
+	if err != nil || p != "docker.1ms.run" {
+		t.Fatalf("normalizeDockerPullProxy got (%q, %v), want (docker.1ms.run, nil)", p, err)
+	}
+	p2, err := normalizeDockerPullProxy("mirror.local:5000/proxy/")
+	if err != nil || p2 != "mirror.local:5000/proxy" {
+		t.Fatalf("normalizeDockerPullProxy got (%q, %v)", p2, err)
+	}
+	if _, err := normalizeDockerPullProxy("bad proxy"); err == nil {
+		t.Fatalf("expected invalid proxy with spaces to fail")
+	}
+
+	cases := []struct {
+		in, proxy, wantFrom, wantUsed string
+	}{
+		{"nginx", "docker.1ms.run", "docker.1ms.run/library/nginx", "docker.1ms.run"},
+		{"gitea/gitea", "docker.1ms.run", "docker.1ms.run/gitea/gitea", "docker.1ms.run"},
+		{"docker.io/library/redis", "docker.1ms.run", "docker.1ms.run/library/redis", "docker.1ms.run"},
+		{"docker.io/redis", "docker.1ms.run", "docker.1ms.run/library/redis", "docker.1ms.run"},
+		{"ghcr.io/org/app", "docker.1ms.run", "ghcr.io/org/app", ""},
+		{"localhost:5000/myimg", "docker.1ms.run", "localhost:5000/myimg", ""},
+		{"docker.1ms.run/gitea/gitea", "docker.1ms.run", "docker.1ms.run/gitea/gitea", "docker.1ms.run"},
+	}
+	for _, tc := range cases {
+		gotFrom, gotUsed := applyPullProxy(tc.in, tc.proxy)
+		if gotFrom != tc.wantFrom || gotUsed != tc.wantUsed {
+			t.Fatalf("applyPullProxy(%q, %q) = (%q, %q), want (%q, %q)", tc.in, tc.proxy, gotFrom, gotUsed, tc.wantFrom, tc.wantUsed)
+		}
+	}
+}
+
+func TestDockerPullImageWithProxyAndProgress(t *testing.T) {
+	var pulledFrom, pulledTag, taggedRepo, taggedTag string
+	deletedProxyAlias := false
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.43/images/create", func(w http.ResponseWriter, r *http.Request) {
+		pulledFrom = r.URL.Query().Get("fromImage")
+		pulledTag = r.URL.Query().Get("tag")
+		w.WriteHeader(200)
+		lines := []string{
+			`{"status":"Pulling from gitea/gitea","id":"latest"}`,
+			`{"status":"Pulling fs layer","id":"aaa111"}`,
+			`{"status":"Downloading","progressDetail":{"current":500,"total":1000},"id":"aaa111"}`,
+			`{"status":"Download complete","id":"aaa111"}`,
+			`{"status":"Extracting","progressDetail":{"current":500,"total":1000},"id":"aaa111"}`,
+			`{"status":"Pull complete","id":"aaa111"}`,
+		}
+		_, _ = w.Write([]byte(strings.Join(lines, "\n") + "\n"))
+	})
+	mux.HandleFunc("/v1.43/images/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/tag") {
+			taggedRepo = r.URL.Query().Get("repo")
+			taggedTag = r.URL.Query().Get("tag")
+			w.WriteHeader(201)
+			return
+		}
+		if r.Method == "DELETE" {
+			deletedProxyAlias = true
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		w.WriteHeader(404)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	mgr := newDockerManager(StoragePaths{Data: t.TempDir()})
+	if _, err := mgr.SaveConfig(DockerConfig{
+		Endpoint:  srv.URL,
+		PullProxy: "https://docker.1ms.run/",
+	}); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+
+	var events []DockerPullProgress
+	err := mgr.PullImageWithProgress(context.Background(), "gitea/gitea", func(p DockerPullProgress) {
+		events = append(events, p)
+	})
+	if err != nil {
+		t.Fatalf("PullImageWithProgress failed: %v", err)
+	}
+	if pulledFrom != "docker.1ms.run/gitea/gitea" || pulledTag != "latest" {
+		t.Fatalf("unexpected pull params: fromImage=%q tag=%q", pulledFrom, pulledTag)
+	}
+	if taggedRepo != "gitea/gitea" || taggedTag != "latest" {
+		t.Fatalf("expected retag to original repo: got repo=%q tag=%q", taggedRepo, taggedTag)
+	}
+	if !deletedProxyAlias {
+		t.Fatalf("expected proxy alias tag to be cleaned up")
+	}
+	if len(events) < 3 {
+		t.Fatalf("expected multiple progress events, got %d", len(events))
+	}
+	last := events[len(events)-1]
+	if !last.Done || last.Percent != 100 || last.UsedProxy != "docker.1ms.run" {
+		t.Fatalf("unexpected final progress event: %+v", last)
+	}
+	seenIntermediate := false
+	for _, e := range events {
+		if e.Percent > 0 && e.Percent < 100 && e.TotalBytes == 1000 {
+			seenIntermediate = true
+			break
+		}
+	}
+	if !seenIntermediate {
+		t.Fatalf("expected intermediate download percentage event, got %+v", events)
+	}
+}

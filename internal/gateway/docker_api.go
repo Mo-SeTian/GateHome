@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -224,6 +225,17 @@ func (a *Admin) handleDockerListImages(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, 200, map[string]any{"items": items})
 }
 
+func writeDockerSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
 func (a *Admin) handleDockerPullImage(w http.ResponseWriter, r *http.Request) {
 	extendDockerWriteDeadline(w)
 	var body struct {
@@ -233,6 +245,46 @@ func (a *Admin) handleDockerPullImage(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "无效的镜像拉取请求")
 		return
 	}
+	if a.docker.GetConfig().ReadOnly {
+		apiError(w, 400, "当前 Docker 管理处于只读模式，禁止拉取镜像")
+		return
+	}
+	if strings.TrimSpace(body.Image) == "" {
+		apiError(w, 400, "镜像名称不能为空")
+		return
+	}
+
+	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+
+		var lastProgress DockerPullProgress
+		err := a.docker.PullImageWithProgress(r.Context(), body.Image, func(p DockerPullProgress) {
+			lastProgress = p
+			writeDockerSSE(w, flusher, "progress", p)
+		})
+		if err != nil {
+			if r.Context().Err() == nil {
+				writeDockerSSE(w, flusher, "error", map[string]any{"error": err.Error()})
+			}
+			return
+		}
+		writeDockerSSE(w, flusher, "done", map[string]any{
+			"ok":         true,
+			"image":      lastProgress.Image,
+			"used_proxy": lastProgress.UsedProxy,
+			"percent":    100,
+		})
+		return
+	}
+
 	if err := a.docker.PullImage(r.Context(), body.Image); err != nil {
 		apiError(w, 400, err.Error())
 		return
