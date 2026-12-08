@@ -300,3 +300,107 @@ func TestDockerNetworkProxyConfigAndDropIn(t *testing.T) {
 		t.Fatalf("unexpected proxy status: %+v", st)
 	}
 }
+
+func TestDockerInspectImageExposedPorts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.43/images/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/json") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Config": map[string]any{
+					"ExposedPorts": map[string]any{
+						"3000/tcp": map[string]any{},
+						"22/tcp":   map[string]any{},
+					},
+					"Volumes": map[string]any{
+						"/data":   map[string]any{},
+						"/config": map[string]any{},
+					},
+				},
+			})
+			return
+		}
+		w.WriteHeader(404)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	mgr := newDockerManager(StoragePaths{Data: t.TempDir()})
+	if _, err := mgr.SaveConfig(DockerConfig{Endpoint: srv.URL}); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+	info, err := mgr.InspectImage(context.Background(), "gitea/gitea:latest")
+	if err != nil {
+		t.Fatalf("InspectImage failed: %v", err)
+	}
+	if len(info.ExposedPorts) != 2 || info.ExposedPorts[0] != "22/tcp" || info.ExposedPorts[1] != "3000/tcp" {
+		t.Fatalf("unexpected exposed ports: %v", info.ExposedPorts)
+	}
+	if len(info.Volumes) != 2 || info.Volumes[0] != "/config" || info.Volumes[1] != "/data" {
+		t.Fatalf("unexpected volumes: %v", info.Volumes)
+	}
+}
+
+func TestDockerContainersStatsAndComposeActions(t *testing.T) {
+	stopped := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"Id": "cid111111111111", "Names": []string{"/demo-web-1"}, "Image": "nginx:alpine",
+				"State": "running", "Status": "Up 1 hour", "Created": 1700000000,
+				"Labels":     map[string]string{"com.docker.compose.project": "demo", "com.docker.compose.service": "web"},
+				"HostConfig": map[string]any{"NetworkMode": "bridge"},
+			},
+		})
+	})
+	mux.HandleFunc("/v1.43/containers/cid111111111111/stats", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"cpu_stats": map[string]any{
+				"cpu_usage":        map[string]any{"total_usage": 200000000},
+				"system_cpu_usage": 1000000000,
+				"online_cpus":      2,
+			},
+			"precpu_stats": map[string]any{
+				"cpu_usage":        map[string]any{"total_usage": 100000000},
+				"system_cpu_usage": 500000000,
+			},
+			"memory_stats": map[string]any{
+				"usage": 150000000,
+				"limit": 1000000000,
+				"stats": map[string]any{"inactive_file": 50000000},
+			},
+		})
+	})
+	mux.HandleFunc("/v1.43/containers/cid111111111111/stop", func(w http.ResponseWriter, r *http.Request) {
+		stopped = true
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("/v1.43/containers/cid111111111111/logs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("demo web ok\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	mgr := newDockerManager(StoragePaths{Data: t.TempDir()})
+	if _, err := mgr.SaveConfig(DockerConfig{Endpoint: srv.URL}); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+
+	stats, err := mgr.ContainersStats(context.Background())
+	if err != nil {
+		t.Fatalf("ContainersStats failed: %v", err)
+	}
+	st, ok := stats["cid111111111111"]
+	if !ok || st.CPUPercent < 39.9 || st.CPUPercent > 40.1 || st.MemUsage != 100000000 {
+		t.Fatalf("unexpected container stats: %+v", st)
+	}
+
+	logRes, err := mgr.ComposeAction(context.Background(), DockerComposeActionReq{Project: "demo", Action: "logs", Tail: 50})
+	if err != nil || !strings.Contains(logRes.Output, "demo web ok") {
+		t.Fatalf("ComposeAction logs failed: res=%+v err=%v", logRes, err)
+	}
+	stopRes, err := mgr.ComposeAction(context.Background(), DockerComposeActionReq{Project: "demo", Action: "stop"})
+	if err != nil || !stopRes.OK || !stopped {
+		t.Fatalf("ComposeAction stop failed: res=%+v err=%v stopped=%v", stopRes, err, stopped)
+	}
+}

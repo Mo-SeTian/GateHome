@@ -217,7 +217,7 @@
         <div class="filter-tools">
           <div class="search-box">
             <Search :size="14" />
-            <input v-model.trim="searchQuery" type="text" placeholder="按名称、镜像、端口或项目搜索…" />
+            <input v-model.trim="searchQuery" type="text" placeholder="搜索容器名、镜像或端口" />
           </div>
           <button type="button" class="btn btn-secondary icon-only-btn" :disabled="loading" title="刷新" @click="refreshAll">
             <RefreshCw :size="14" :class="{ spinning: loading }" />
@@ -280,7 +280,13 @@
                 {{ c.status || c.state }}
               </span>
             </div>
-            <div class="service-fact">
+            <div v-if="c.state === 'running' && containerStats[c.id]" class="service-fact">
+              <span>资源占用</span>
+              <span class="mono-text fact-val">
+                CPU {{ containerStats[c.id].cpu_percent.toFixed(1) }}% · {{ formatBytes(containerStats[c.id].mem_usage) }}
+              </span>
+            </div>
+            <div v-else class="service-fact">
               <span>网络模式</span>
               <span class="mono-text fact-val">{{ c.network_mode || 'bridge' }}</span>
             </div>
@@ -288,8 +294,18 @@
 
           <div class="card-actions">
             <div class="action-btn-group">
+              <button
+                v-if="c.state === 'running'"
+                type="button"
+                class="btn btn-ghost btn-sm"
+                :disabled="status.read_only"
+                title="打开交互式 Shell 终端"
+                @click="openExecTerminal(c)"
+              >
+                <Terminal :size="13" /> 终端
+              </button>
               <button type="button" class="btn btn-ghost btn-sm" @click="openLogs(c)">
-                <Terminal :size="13" /> 日志
+                <FileCode :size="13" /> 日志
               </button>
               <button
                 type="button"
@@ -300,12 +316,21 @@
                 <RotateCw :size="13" /> 重启
               </button>
               <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                :disabled="busyId === c.id || upgradeModal.active || status.read_only"
+                title="拉取最新镜像并平滑重建容器"
+                @click="confirmUpgradeContainer(c)"
+              >
+                <Download :size="13" /> 更新
+              </button>
+              <button
                 v-if="firstPublicPort(c)"
                 type="button"
                 class="btn btn-ghost btn-sm text-brand"
                 @click="openQuickProxy(c)"
               >
-                <Globe :size="13" /> 一键反代
+                <Globe :size="13" /> 反代
               </button>
               <button
                 type="button"
@@ -390,6 +415,18 @@
               </div>
             </div>
 
+            <div class="compose-lifecycle-bar">
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="composeBusy || status.read_only" @click="runComposeAction('up')">启动</button>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="composeBusy || status.read_only" @click="runComposeAction('restart')">重启</button>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="composeBusy || status.read_only" @click="runComposeAction('stop')">停止</button>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="composeBusy || status.read_only" @click="runComposeAction('pull_up')">
+                <Download :size="13" /> 拉取最新并重建
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="composeBusy" @click="runComposeAction('logs')">
+                <Terminal :size="13" /> 查看编排日志
+              </button>
+            </div>
+
             <div v-if="!selectedStack.editable" class="warn-note">
               该编排文件路径不在白名单根目录内，暂无法直接编辑。如需编辑，请前往「接入与 Sock 配置」将其父目录加入白名单。
             </div>
@@ -435,6 +472,14 @@
                 </button>
               </div>
             </div>
+
+            <div v-if="composeOutput" class="compose-output-box">
+              <div class="snippet-head">
+                <span class="muted-small">编排执行输出 / 日志</span>
+                <button type="button" class="btn btn-ghost btn-sm" @click="composeOutput = ''"><X :size="13" /> 收起</button>
+              </div>
+              <pre class="log-pre mono-text compose-log-pre">{{ composeOutput }}</pre>
+            </div>
           </template>
           <div v-else class="empty-card">
             <FileCode :size="26" class="muted-icon" />
@@ -458,7 +503,7 @@
             </div>
           </div>
           <div class="pull-row">
-            <input v-model.trim="pullImageName" type="text" class="form-input mono-text" placeholder="输入镜像名，如 gitea/gitea:latest" @keyup.enter="pullImageName && !pullState.active && !resBusy && !status.read_only && pullImage(pullImageName)" />
+            <input v-model.trim="pullImageName" type="text" class="form-input mono-text" placeholder="输入镜像名，如 gitea/gitea:latest" />
             <button type="button" class="btn btn-primary btn-sm" :disabled="!pullImageName || pullState.active || resBusy || status.read_only" @click="pullImage(pullImageName)">
               {{ pullState.active ? (pullState.percent > 0 ? `${pullState.percent}%` : '拉取中…') : '拉取' }}
             </button>
@@ -683,6 +728,7 @@
                   使用内置 Mihomo ({{ status.mihomo_proxy_url }} · {{ status.mihomo_running ? '运行中' : '未启动' }})
                 </button>
                 <button
+                  v-if="status?.mihomo_proxy_url !== 'http://127.0.0.1:7890'"
                   type="button"
                   class="preset-chip mono-text"
                   :class="{ active: proxyDraft.proxyUrl === 'http://127.0.0.1:7890' }"
@@ -741,7 +787,7 @@
           </div>
         </SpotlightCard>
 
-        <SpotlightCard class="settings-card">
+        <SpotlightCard class="settings-card settings-card-wide">
           <div class="res-head">
             <h2>Docker 版 GateHome 挂载指引</h2>
             <button type="button" class="btn btn-ghost btn-sm" @click="copyMountSnippet"><Copy :size="13" /> 复制配置</button>
@@ -785,13 +831,37 @@
             <button type="button" class="btn btn-primary" @click="parseDockerRunCommand">解析并填充表单</button>
           </div>
           <div v-else class="form-grid-2">
+            <div v-if="!createModal.imagesLoading && !localImageOptions.length" class="warn-note span-2 missing-image-bar">
+              <span>当前暂无已下载的本地镜像，请先拉取镜像后再新建容器。</span>
+              <button type="button" class="btn btn-secondary btn-sm" @click="goPullImageFromCreate('')">前往拉取镜像</button>
+            </div>
+            <div v-else-if="createModal.missingImage" class="warn-note span-2 missing-image-bar">
+              <span>镜像 <strong class="mono-text">{{ createModal.missingImage }}</strong> 尚未下载到本地，请先拉取后再新建容器。</span>
+              <button type="button" class="btn btn-secondary btn-sm" @click="goPullImageFromCreate(createModal.missingImage)">去拉取该镜像</button>
+            </div>
             <label class="field-label">
               <span>容器名称</span>
               <input v-model.trim="createModal.name" class="form-input mono-text" placeholder="my-service" />
             </label>
             <label class="field-label">
-              <span>镜像地址 *</span>
-              <input v-model.trim="createModal.image" class="form-input mono-text" required placeholder="nginx:alpine" />
+              <span class="label-inline">
+                <span>选择已下载镜像 *</span>
+                <button type="button" class="link-btn" @click="goPullImageFromCreate('')">去拉取新镜像</button>
+              </span>
+              <select
+                v-model="createModal.image"
+                class="form-input mono-text"
+                :disabled="createModal.imagesLoading || !localImageOptions.length"
+                required
+                @change="createModal.missingImage = ''"
+              >
+                <option value="" disabled>
+                  {{ createModal.imagesLoading ? '正在加载本地镜像…' : (localImageOptions.length ? '请选择本地已下载镜像' : '暂无本地镜像，请先下载') }}
+                </option>
+                <option v-for="opt in localImageOptions" :key="opt.tag" :value="opt.tag">
+                  {{ opt.tag }} ({{ formatBytes(opt.size) }})
+                </option>
+              </select>
             </label>
             <label class="field-label">
               <span>网络模式</span>
@@ -806,33 +876,129 @@
                 <option value="no">no</option>
               </select>
             </label>
-            <label class="field-label span-2">
-              <span>端口映射（每行一条，如 8080:80/tcp）</span>
-              <textarea v-model="createModal.portsText" rows="2" class="form-input mono-text" placeholder="8080:80/tcp" />
-            </label>
-            <label class="field-label span-2">
-              <span>数据卷挂载（每行一条，如 /opt/app:/data:rw）</span>
-              <textarea v-model="createModal.bindsText" rows="2" class="form-input mono-text" placeholder="/opt/app:/data:rw" />
-            </label>
-            <label class="field-label span-2">
-              <span>环境变量（每行 KEY=VALUE）</span>
-              <textarea v-model="createModal.envText" rows="3" class="form-input mono-text" placeholder="TZ=Asia/Shanghai" />
-            </label>
-            <div class="toggle-item span-2">
-              <div>
-                <div class="toggle-title">创建前拉取最新镜像</div>
-                <div class="toggle-desc">本地不存在时会自动拉取；勾选后将强制拉取最新标签</div>
+            <div class="struct-section span-2">
+              <div class="struct-head">
+                <div>
+                  <div class="struct-title">端口映射</div>
+                  <div class="muted-small">分别填写宿主机端口与容器内部端口，无需手写冒号和协议</div>
+                </div>
+                <div class="action-row">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="!createModal.image || createModal.inspectingPorts"
+                    @click="importImageExposedPorts(createModal)"
+                  >
+                    {{ createModal.inspectingPorts ? '读取中…' : '自动填入镜像端口' }}
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" @click="addPortRow(createModal)">
+                    <Plus :size="13" /> 添加端口
+                  </button>
+                </div>
               </div>
-              <label class="switch">
-                <input v-model="createModal.pull_image" type="checkbox" />
-                <span class="switch-slider" />
-              </label>
+              <div v-if="createModal.network_mode === 'host'" class="warn-note">
+                当前为 <span class="mono-text">host</span> 网络模式，容器直接使用宿主机端口，端口映射不会生效。
+              </div>
+              <div v-if="createModal.ports.length" class="struct-cols struct-cols-port">
+                <span>宿主机端口</span>
+                <span />
+                <span>容器端口</span>
+                <span>协议</span>
+                <span />
+              </div>
+              <div v-if="createModal.ports.length" class="struct-list" :class="{ 'is-muted': createModal.network_mode === 'host' }">
+                <div v-for="(row, idx) in createModal.ports" :key="idx" class="struct-row struct-cols-port">
+                  <input v-model.trim="row.host" type="text" class="form-input form-input-sm mono-text" placeholder="如 8080" />
+                  <span class="struct-arrow">→</span>
+                  <input v-model.trim="row.container" type="text" class="form-input form-input-sm mono-text" placeholder="如 80" />
+                  <select v-model="row.proto" class="form-input form-input-sm mono-text">
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                  </select>
+                  <button type="button" class="btn btn-ghost btn-sm text-bad struct-del" title="删除" @click="removePortRow(createModal, idx)">
+                    <X :size="13" />
+                  </button>
+                </div>
+              </div>
+              <div v-else class="struct-empty">暂未添加端口映射，点击右上角「添加端口」或「自动填入镜像端口」</div>
+            </div>
+
+            <div class="struct-section span-2">
+              <div class="struct-head">
+                <div>
+                  <div class="struct-title">目录挂载（数据卷）</div>
+                  <div class="muted-small">左侧填宿主机绝对路径（或卷名），右侧填容器内目录</div>
+                </div>
+                <div class="action-row">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="!createModal.image || createModal.inspectingVolumes"
+                    @click="importImageDefaultVolumes(createModal)"
+                  >
+                    {{ createModal.inspectingVolumes ? '读取中…' : '自动填入镜像卷' }}
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" @click="addBindRow(createModal)">
+                    <Plus :size="13" /> 添加挂载
+                  </button>
+                </div>
+              </div>
+              <div v-if="createModal.binds.length" class="struct-cols struct-cols-bind">
+                <span>宿主机目录 / 卷名</span>
+                <span />
+                <span>容器内目录</span>
+                <span>权限</span>
+                <span />
+              </div>
+              <div v-if="createModal.binds.length" class="struct-list">
+                <div v-for="(row, idx) in createModal.binds" :key="idx" class="struct-row struct-cols-bind">
+                  <input v-model.trim="row.host" type="text" class="form-input form-input-sm mono-text" placeholder="如 /opt/app/data" />
+                  <span class="struct-arrow">→</span>
+                  <input v-model.trim="row.container" type="text" class="form-input form-input-sm mono-text" placeholder="如 /data" />
+                  <select v-model="row.mode" class="form-input form-input-sm">
+                    <option value="rw">读写 (rw)</option>
+                    <option value="ro">只读 (ro)</option>
+                  </select>
+                  <button type="button" class="btn btn-ghost btn-sm text-bad struct-del" title="删除" @click="removeBindRow(createModal, idx)">
+                    <X :size="13" />
+                  </button>
+                </div>
+              </div>
+              <div v-else class="struct-empty">暂未添加目录挂载，点击右上角「添加挂载」或「自动填入镜像卷」</div>
+            </div>
+            <div class="struct-section span-2">
+              <div class="struct-head">
+                <div>
+                  <div class="struct-title">环境变量</div>
+                  <div class="muted-small">逐行填写变量名与变量值</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" @click="addEnvRow(createModal)">
+                  <Plus :size="13" /> 添加变量
+                </button>
+              </div>
+              <div v-if="createModal.envs.length" class="struct-cols struct-cols-env">
+                <span>变量名 (KEY)</span>
+                <span />
+                <span>变量值 (VALUE)</span>
+                <span />
+              </div>
+              <div v-if="createModal.envs.length" class="struct-list">
+                <div v-for="(row, idx) in createModal.envs" :key="idx" class="struct-row struct-cols-env">
+                  <input v-model.trim="row.key" type="text" class="form-input form-input-sm mono-text" placeholder="如 TZ" />
+                  <span class="struct-arrow">=</span>
+                  <input v-model="row.value" type="text" class="form-input form-input-sm mono-text" placeholder="如 Asia/Shanghai" />
+                  <button type="button" class="btn btn-ghost btn-sm text-bad struct-del" title="删除" @click="removeEnvRow(createModal, idx)">
+                    <X :size="13" />
+                  </button>
+                </div>
+              </div>
+              <div v-else class="struct-empty">暂未添加环境变量，点击右上角「添加变量」新增</div>
             </div>
           </div>
         </div>
         <footer class="modal-foot">
           <button type="button" class="btn btn-secondary" @click="createModal.open = false">取消</button>
-          <button type="button" class="btn btn-primary" :disabled="createModal.busy || !createModal.image" @click="submitCreateContainer">
+          <button type="button" class="btn btn-primary" :disabled="createModal.busy || !selectedCreateImageValid" @click="submitCreateContainer">
             {{ createModal.busy ? '创建启动中…' : '创建并启动容器' }}
           </button>
         </footer>
@@ -864,18 +1030,100 @@
                 <option value="no">no</option>
               </select>
             </label>
-            <label class="field-label span-2">
-              <span>端口映射（每行一条）</span>
-              <textarea v-model="editModal.portsText" rows="2" class="form-input mono-text" />
-            </label>
-            <label class="field-label span-2">
-              <span>环境变量（每行 KEY=VALUE）</span>
-              <textarea v-model="editModal.envText" rows="4" class="form-input mono-text" />
-            </label>
-            <label class="field-label span-2">
-              <span>数据卷挂载（每行一条）</span>
-              <textarea v-model="editModal.bindsText" rows="3" class="form-input mono-text" />
-            </label>
+            <div class="struct-section span-2">
+              <div class="struct-head">
+                <div>
+                  <div class="struct-title">端口映射</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" @click="addPortRow(editModal)">
+                  <Plus :size="13" /> 添加端口
+                </button>
+              </div>
+              <div v-if="editModal.network_mode === 'host'" class="warn-note">
+                当前为 <span class="mono-text">host</span> 网络模式，端口映射不会生效。
+              </div>
+              <div v-if="editModal.ports.length" class="struct-cols struct-cols-port">
+                <span>宿主机端口</span>
+                <span />
+                <span>容器端口</span>
+                <span>协议</span>
+                <span />
+              </div>
+              <div v-if="editModal.ports.length" class="struct-list" :class="{ 'is-muted': editModal.network_mode === 'host' }">
+                <div v-for="(row, idx) in editModal.ports" :key="idx" class="struct-row struct-cols-port">
+                  <input v-model.trim="row.host" type="text" class="form-input form-input-sm mono-text" placeholder="如 8080" />
+                  <span class="struct-arrow">→</span>
+                  <input v-model.trim="row.container" type="text" class="form-input form-input-sm mono-text" placeholder="如 80" />
+                  <select v-model="row.proto" class="form-input form-input-sm mono-text">
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                  </select>
+                  <button type="button" class="btn btn-ghost btn-sm text-bad struct-del" title="删除" @click="removePortRow(editModal, idx)">
+                    <X :size="13" />
+                  </button>
+                </div>
+              </div>
+              <div v-else class="struct-empty">暂未配置端口映射</div>
+            </div>
+            <div class="struct-section span-2">
+              <div class="struct-head">
+                <div>
+                  <div class="struct-title">目录挂载（数据卷）</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" @click="addBindRow(editModal)">
+                  <Plus :size="13" /> 添加挂载
+                </button>
+              </div>
+              <div v-if="editModal.binds.length" class="struct-cols struct-cols-bind">
+                <span>宿主机目录 / 卷名</span>
+                <span />
+                <span>容器内目录</span>
+                <span>权限</span>
+                <span />
+              </div>
+              <div v-if="editModal.binds.length" class="struct-list">
+                <div v-for="(row, idx) in editModal.binds" :key="idx" class="struct-row struct-cols-bind">
+                  <input v-model.trim="row.host" type="text" class="form-input form-input-sm mono-text" placeholder="如 /opt/app/data" />
+                  <span class="struct-arrow">→</span>
+                  <input v-model.trim="row.container" type="text" class="form-input form-input-sm mono-text" placeholder="如 /data" />
+                  <select v-model="row.mode" class="form-input form-input-sm">
+                    <option value="rw">读写 (rw)</option>
+                    <option value="ro">只读 (ro)</option>
+                  </select>
+                  <button type="button" class="btn btn-ghost btn-sm text-bad struct-del" title="删除" @click="removeBindRow(editModal, idx)">
+                    <X :size="13" />
+                  </button>
+                </div>
+              </div>
+              <div v-else class="struct-empty">暂未配置目录挂载</div>
+            </div>
+            <div class="struct-section span-2">
+              <div class="struct-head">
+                <div>
+                  <div class="struct-title">环境变量</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" @click="addEnvRow(editModal)">
+                  <Plus :size="13" /> 添加变量
+                </button>
+              </div>
+              <div v-if="editModal.envs.length" class="struct-cols struct-cols-env">
+                <span>变量名 (KEY)</span>
+                <span />
+                <span>变量值 (VALUE)</span>
+                <span />
+              </div>
+              <div v-if="editModal.envs.length" class="struct-list">
+                <div v-for="(row, idx) in editModal.envs" :key="idx" class="struct-row struct-cols-env">
+                  <input v-model.trim="row.key" type="text" class="form-input form-input-sm mono-text" placeholder="如 TZ" />
+                  <span class="struct-arrow">=</span>
+                  <input v-model="row.value" type="text" class="form-input form-input-sm mono-text" placeholder="如 Asia/Shanghai" />
+                  <button type="button" class="btn btn-ghost btn-sm text-bad struct-del" title="删除" @click="removeEnvRow(editModal, idx)">
+                    <X :size="13" />
+                  </button>
+                </div>
+              </div>
+              <div v-else class="struct-empty">暂未配置环境变量</div>
+            </div>
           </div>
         </div>
         <footer class="modal-foot">
@@ -931,6 +1179,102 @@
           <button type="button" class="btn btn-primary" :disabled="composeModal.busy" @click="submitNewCompose(true)">
             {{ composeModal.busy ? '部署中…' : '保存并部署启动' }}
           </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: EXEC WEB TERMINAL ==================== -->
+    <div v-if="execModal.open" class="modal-backdrop" @click.self="closeExecModal">
+      <div class="modal-box modal-wide">
+        <header class="modal-head">
+          <div>
+            <h2>容器终端 · {{ execModal.name }}</h2>
+            <p class="muted-small">
+              {{ execModal.connected ? `已连接 (${execModal.shell})` : (execModal.connecting ? '正在连接终端…' : '终端已断开') }}
+            </p>
+          </div>
+          <div class="action-row">
+            <select v-model="execModal.shell" class="form-input form-input-sm mono-text" @change="reconnectExecTerminal">
+              <option value="/bin/sh">/bin/sh</option>
+              <option value="/bin/bash">/bin/bash</option>
+              <option value="/bin/ash">/bin/ash</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" :disabled="execModal.connecting" @click="reconnectExecTerminal">重连</button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="execModal.output = ''">清屏</button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="closeExecModal"><X :size="16" /></button>
+          </div>
+        </header>
+        <div class="modal-body">
+          <pre ref="execOutputEl" class="terminal-box exec-terminal-pre">{{ execModal.output || '等待终端输出…' }}</pre>
+          <div class="exec-input-bar">
+            <span class="mono-text exec-prompt">$</span>
+            <input
+              ref="execInputEl"
+              v-model="execModal.cmd"
+              type="text"
+              class="form-input mono-text exec-cmd-input"
+              :disabled="!execModal.connected"
+              placeholder="输入命令后按回车执行（支持 ↑/↓ 历史记录）"
+              @keydown.enter.prevent="sendExecCommand"
+              @keydown.up.prevent="browseExecHistory(-1)"
+              @keydown.down.prevent="browseExecHistory(1)"
+            />
+            <button type="button" class="btn btn-primary btn-sm" :disabled="!execModal.connected" @click="sendExecCommand">发送</button>
+            <button type="button" class="btn btn-secondary btn-sm mono-text" :disabled="!execModal.connected" title="发送中断信号 SIGINT" @click="sendExecControl('\x03')">Ctrl+C</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: UPGRADE CONTAINER PROGRESS ==================== -->
+    <div v-if="upgradeModal.open" class="modal-backdrop">
+      <div class="modal-box modal-sm">
+        <header class="modal-head">
+          <div>
+            <h2>更新容器镜像 · {{ upgradeModal.name }}</h2>
+            <p class="muted-small mono-text">{{ upgradeModal.image }}</p>
+          </div>
+          <button v-if="!upgradeModal.active" type="button" class="btn btn-ghost btn-sm" @click="upgradeModal.open = false"><X :size="16" /></button>
+        </header>
+        <div class="modal-body">
+          <div class="pull-progress-box" :class="{ 'is-error': !!upgradeModal.error }">
+            <div class="pull-progress-head">
+              <div class="pull-progress-title">
+                <span class="mono-text pull-image-name">{{ upgradeModal.message || '正在准备升级…' }}</span>
+                <span v-if="upgradeModal.usedProxy" class="badge badge-info">经由 {{ upgradeModal.usedProxy }}</span>
+              </div>
+              <span v-if="!upgradeModal.error" class="mono-text pull-pct">{{ upgradeModal.percent }}%</span>
+            </div>
+            <div v-if="!upgradeModal.error" class="pull-bar-track">
+              <div
+                class="pull-bar-fill"
+                :class="{ 'is-indeterminate': upgradeModal.active && upgradeModal.percent === 0 }"
+                :style="{ width: `${upgradeModal.percent}%` }"
+              />
+            </div>
+            <div class="pull-progress-meta">
+              <span :class="upgradeModal.error ? 'text-bad' : 'muted-small'">
+                {{ upgradeModal.error || (upgradeModal.active ? '拉取最新镜像并平滑重建（失败将自动回滚原容器）' : '升级完成') }}
+              </span>
+              <span v-if="!upgradeModal.error && upgradeModal.totalBytes > 0" class="mono-text muted-small">
+                {{ formatBytes(upgradeModal.downloadedBytes) }} / {{ formatBytes(upgradeModal.totalBytes) }}
+              </span>
+            </div>
+            <div v-if="!upgradeModal.error && upgradeModal.layers.length" class="pull-layers">
+              <div v-for="layer in upgradeModal.layers" :key="layer.id" class="pull-layer-row">
+                <span class="mono-text layer-id">{{ layer.id.slice(0, 12) }}</span>
+                <span class="layer-status">{{ layer.status }}</span>
+                <div class="layer-bar-track">
+                  <div class="layer-bar-fill" :style="{ width: `${layer.percent}%` }" />
+                </div>
+                <span class="mono-text layer-pct">{{ layer.percent }}%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <footer class="modal-foot">
+          <button v-if="upgradeModal.active" type="button" class="btn btn-secondary" @click="cancelUpgradeContainer">取消</button>
+          <button v-else type="button" class="btn btn-primary" @click="upgradeModal.open = false">关闭</button>
         </footer>
       </div>
     </div>
@@ -1003,7 +1347,7 @@
 
 <script setup>
 import '@/styles/reports.css'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRight, Box, Copy, Cpu, Download, Edit3, FileCode, Globe, Layers,
@@ -1045,6 +1389,7 @@ const status = ref(null)
 const loading = ref(false)
 const busyId = ref('')
 const containers = ref([])
+const containerStats = ref({})
 const containerFilter = ref('all')
 const searchQuery = ref('')
 
@@ -1053,6 +1398,7 @@ const selectedStack = ref(null)
 const editorTab = ref('yaml')
 const editorFile = reactive({ project: '', path: '', yaml: '', env: '' })
 const composeBusy = ref(false)
+const composeOutput = ref('')
 
 const images = ref([])
 const networks = ref([])
@@ -1178,6 +1524,17 @@ async function loadContainers() {
   if (!status.value?.connected) return
   const res = await adminApi.dockerContainers()
   containers.value = res.items || []
+  loadContainerStats()
+}
+
+async function loadContainerStats() {
+  if (!status.value?.connected) return
+  try {
+    const res = await adminApi.dockerContainersStats()
+    containerStats.value = res.stats || {}
+  } catch {
+    // Stats are best-effort; ignore transient failures.
+  }
 }
 
 async function loadComposeStacks() {
@@ -1262,19 +1619,233 @@ async function confirmRemoveContainer(c) {
   await runContainerAction(c, 'remove')
 }
 
+// ==================== Structured Port & Bind Helpers ====================
+function parsePortRow(spec) {
+  let s = (spec || '').trim()
+  if (!s) return null
+  let proto = 'tcp'
+  const slashIdx = s.lastIndexOf('/')
+  if (slashIdx > 0) {
+    const p = s.slice(slashIdx + 1).trim().toLowerCase()
+    if (p === 'tcp' || p === 'udp') proto = p
+    s = s.slice(0, slashIdx)
+  }
+  const parts = s.split(':')
+  if (parts.length === 1) {
+    return { host: '', container: parts[0].trim(), proto }
+  }
+  if (parts.length === 2) {
+    return { host: parts[0].trim(), container: parts[1].trim(), proto }
+  }
+  // Preserve explicit bind IP like "127.0.0.1:8080:80"
+  return { host: `${parts[0].trim()}:${parts[1].trim()}`, container: parts[2].trim(), proto }
+}
+
+function serializePortRows(rows, networkMode) {
+  if (networkMode === 'host') return []
+  return (rows || [])
+    .map(r => {
+      const container = (r.container || '').trim()
+      const host = (r.host || '').trim()
+      const proto = (r.proto || 'tcp').trim().toLowerCase() === 'udp' ? 'udp' : 'tcp'
+      if (!container) return ''
+      return host ? `${host}:${container}/${proto}` : `${container}/${proto}`
+    })
+    .filter(Boolean)
+}
+
+function parseBindRow(spec) {
+  const s = (spec || '').trim()
+  if (!s) return null
+  const parts = s.split(':')
+  if (parts.length < 2) return null
+  let mode = 'rw'
+  let container = parts[1].trim()
+  if (parts.length >= 3) {
+    const last = parts[parts.length - 1].trim().toLowerCase()
+    if (last === 'ro' || last === 'rw') {
+      mode = last
+      container = parts.slice(1, -1).join(':').trim()
+    } else {
+      container = parts.slice(1).join(':').trim()
+    }
+  }
+  return { host: parts[0].trim(), container, mode }
+}
+
+function serializeBindRows(rows) {
+  return (rows || [])
+    .map(r => {
+      const host = (r.host || '').trim()
+      const container = (r.container || '').trim()
+      const mode = r.mode === 'ro' ? 'ro' : 'rw'
+      if (!host || !container) return ''
+      return `${host}:${container}:${mode}`
+    })
+    .filter(Boolean)
+}
+
+function addPortRow(target) {
+  target.ports.push({ host: '', container: '', proto: 'tcp' })
+}
+
+function removePortRow(target, idx) {
+  target.ports.splice(idx, 1)
+}
+
+function addBindRow(target) {
+  target.binds.push({ host: '', container: '', mode: 'rw' })
+}
+
+function removeBindRow(target, idx) {
+  target.binds.splice(idx, 1)
+}
+
+function parseEnvRow(line) {
+  const s = (line || '').trim()
+  if (!s) return null
+  const idx = s.indexOf('=')
+  if (idx < 0) return { key: s, value: '' }
+  return { key: s.slice(0, idx).trim(), value: s.slice(idx + 1) }
+}
+
+function serializeEnvRows(rows) {
+  return (rows || [])
+    .map(r => {
+      const k = (r.key || '').trim()
+      if (!k) return ''
+      return `${k}=${r.value ?? ''}`
+    })
+    .filter(Boolean)
+}
+
+function addEnvRow(target) {
+  target.envs.push({ key: '', value: '' })
+}
+
+function removeEnvRow(target, idx) {
+  target.envs.splice(idx, 1)
+}
+
+async function importImageDefaultVolumes(target) {
+  if (!target.image) return
+  target.inspectingVolumes = true
+  try {
+    const res = await adminApi.dockerInspectImage(target.image)
+    const vols = res.volumes || []
+    if (!vols.length) {
+      toast.info(`镜像 ${target.image} 未声明默认挂载卷，请手动添加`)
+      return
+    }
+    const baseName = (target.name || target.image.split('/').pop()?.split(':')[0] || 'app').replace(/[^a-zA-Z0-9._-]/g, '-')
+    const existing = new Set(target.binds.map(b => b.container))
+    let added = 0
+    for (const v of vols) {
+      if (!v || existing.has(v)) continue
+      existing.add(v)
+      const sub = v.replace(/^\/+/, '').replace(/[^a-zA-Z0-9._/-]/g, '_') || 'data'
+      target.binds.push({ host: `/opt/${baseName}/${sub}`, container: v, mode: 'rw' })
+      added++
+    }
+    if (added > 0) toast.success(`已自动填入 ${added} 个镜像默认挂载卷`)
+    else toast.info('镜像默认挂载卷已在列表中')
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    target.inspectingVolumes = false
+  }
+}
+
+async function importImageExposedPorts(target) {
+  if (!target.image) return
+  target.inspectingPorts = true
+  try {
+    const res = await adminApi.dockerInspectImage(target.image)
+    const exposed = res.exposed_ports || []
+    if (!exposed.length) {
+      toast.info(`镜像 ${target.image} 未声明默认暴露端口，请手动添加`)
+      return
+    }
+    const existing = new Set(target.ports.map(p => `${p.container}/${p.proto}`))
+    let added = 0
+    for (const spec of exposed) {
+      const parsed = parsePortRow(spec)
+      if (!parsed || !parsed.container) continue
+      const key = `${parsed.container}/${parsed.proto}`
+      if (existing.has(key)) continue
+      existing.add(key)
+      target.ports.push({ host: parsed.container, container: parsed.container, proto: parsed.proto })
+      added++
+    }
+    if (added > 0) toast.success(`已自动填入 ${added} 个镜像暴露端口`)
+    else toast.info('镜像暴露端口已在列表中')
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    target.inspectingPorts = false
+  }
+}
+
 // ==================== Create Container Modal ====================
 const createModal = reactive({
-  open: false, mode: 'form', busy: false, cmdText: '',
-  name: '', image: '', network_mode: 'bridge', restart_policy: 'unless-stopped',
-  portsText: '', bindsText: '', envText: 'TZ=Asia/Shanghai', pull_image: false
+  open: false, mode: 'form', busy: false, imagesLoading: false, inspectingPorts: false, inspectingVolumes: false, cmdText: '',
+  name: '', image: '', missingImage: '', network_mode: 'bridge', restart_policy: 'unless-stopped',
+  ports: [], binds: [], envs: [{ key: 'TZ', value: 'Asia/Shanghai' }]
 })
 
-function openNewContainer() {
+const localImageOptions = computed(() => {
+  const seen = new Set()
+  const out = []
+  for (const img of images.value || []) {
+    if (img.dangling) continue
+    for (const tag of img.repo_tags || []) {
+      if (!tag || tag === '<none>:<none>' || seen.has(tag)) continue
+      seen.add(tag)
+      out.push({ tag, size: img.size || 0 })
+    }
+  }
+  return out
+})
+
+const selectedCreateImageValid = computed(() =>
+  !!createModal.image && localImageOptions.value.some(opt => opt.tag === createModal.image)
+)
+
+function findMatchingLocalImage(rawImage) {
+  const target = (rawImage || '').trim()
+  if (!target) return ''
+  const exact = localImageOptions.value.find(opt => opt.tag === target)
+  if (exact) return exact.tag
+  if (!target.includes(':') && !target.includes('@')) {
+    const withLatest = localImageOptions.value.find(opt => opt.tag === `${target}:latest`)
+    if (withLatest) return withLatest.tag
+  }
+  return ''
+}
+
+function goPullImageFromCreate(presetImage = '') {
+  createModal.open = false
+  if (presetImage) pullImageName.value = presetImage
+  goTab('resources')
+}
+
+async function openNewContainer() {
   Object.assign(createModal, {
-    open: true, mode: 'form', busy: false, cmdText: '',
-    name: '', image: '', network_mode: 'bridge', restart_policy: 'unless-stopped',
-    portsText: '', bindsText: '', envText: 'TZ=Asia/Shanghai', pull_image: false
+    open: true, mode: 'form', busy: false, imagesLoading: true, inspectingPorts: false, inspectingVolumes: false, cmdText: '',
+    name: '', image: '', missingImage: '', network_mode: 'bridge', restart_policy: 'unless-stopped',
+    ports: [], binds: [], envs: [{ key: 'TZ', value: 'Asia/Shanghai' }]
   })
+  try {
+    const imgRes = await adminApi.dockerImages()
+    images.value = imgRes.items || []
+    if (localImageOptions.value.length) {
+      createModal.image = localImageOptions.value[0].tag
+    }
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    createModal.imagesLoading = false
+  }
 }
 
 function parseDockerRunCommand() {
@@ -1301,14 +1872,26 @@ function parseDockerRunCommand() {
     if (!image) image = t
   }
   if (name) createModal.name = name
-  if (image) createModal.image = image
   createModal.network_mode = net
   createModal.restart_policy = restart
-  if (ports.length) createModal.portsText = ports.join('\n')
-  if (binds.length) createModal.bindsText = binds.join('\n')
-  if (envs.length) createModal.envText = envs.join('\n')
+  if (ports.length) createModal.ports = ports.map(parsePortRow).filter(Boolean)
+  if (binds.length) createModal.binds = binds.map(parseBindRow).filter(Boolean)
+  if (envs.length) createModal.envs = envs.map(parseEnvRow).filter(Boolean)
   createModal.mode = 'form'
-  toast.success('已解析 docker run 命令并填充表单')
+  if (image) {
+    const matched = findMatchingLocalImage(image)
+    if (matched) {
+      createModal.image = matched
+      createModal.missingImage = ''
+      toast.success('已解析 docker run 命令并匹配到本地镜像')
+    } else {
+      createModal.image = ''
+      createModal.missingImage = image
+      toast.warn(`镜像 ${image} 尚未下载，请先前往镜像管理拉取`)
+    }
+  } else {
+    toast.success('已解析 docker run 命令并填充表单')
+  }
 }
 
 function splitLines(txt) {
@@ -1316,6 +1899,10 @@ function splitLines(txt) {
 }
 
 async function submitCreateContainer() {
+  if (!selectedCreateImageValid.value) {
+    toast.warn('请先选择已下载到本地的镜像')
+    return
+  }
   createModal.busy = true
   try {
     await adminApi.dockerCreateContainer({
@@ -1323,10 +1910,10 @@ async function submitCreateContainer() {
       image: createModal.image,
       network_mode: createModal.network_mode,
       restart_policy: createModal.restart_policy,
-      ports: splitLines(createModal.portsText),
-      binds: splitLines(createModal.bindsText),
-      env: splitLines(createModal.envText),
-      pull_image: createModal.pull_image,
+      ports: serializePortRows(createModal.ports, createModal.network_mode),
+      binds: serializeBindRows(createModal.binds),
+      env: serializeEnvRows(createModal.envs),
+      pull_image: false,
       start: true
     })
     createModal.open = false
@@ -1342,7 +1929,7 @@ async function submitCreateContainer() {
 // ==================== Edit / Recreate Container Modal ====================
 const editModal = reactive({
   open: false, busy: false, id: '', name: '', image: '', restart_policy: 'unless-stopped',
-  network_mode: 'bridge', portsText: '', envText: '', bindsText: ''
+  network_mode: 'bridge', ports: [], envs: [], binds: []
 })
 
 async function openEditContainer(c) {
@@ -1352,9 +1939,9 @@ async function openEditContainer(c) {
       open: true, busy: false, id: detail.id, name: detail.name, image: detail.image,
       restart_policy: detail.restart_policy || 'unless-stopped',
       network_mode: detail.network_mode || 'bridge',
-      portsText: (detail.ports || []).join('\n'),
-      envText: (detail.env || []).join('\n'),
-      bindsText: (detail.binds || []).join('\n')
+      ports: (detail.ports || []).map(parsePortRow).filter(Boolean),
+      envs: (detail.env || []).map(parseEnvRow).filter(Boolean),
+      binds: (detail.binds || []).map(parseBindRow).filter(Boolean)
     })
   } catch (err) {
     toast.error(err.message)
@@ -1369,9 +1956,9 @@ async function submitEditContainer() {
       image: editModal.image,
       restart_policy: editModal.restart_policy,
       network_mode: editModal.network_mode,
-      ports: splitLines(editModal.portsText),
-      env: splitLines(editModal.envText),
-      binds: splitLines(editModal.bindsText)
+      ports: serializePortRows(editModal.ports, editModal.network_mode),
+      env: serializeEnvRows(editModal.envs),
+      binds: serializeBindRows(editModal.binds)
     })
     editModal.open = false
     toast.success(`容器 ${editModal.name} 已按新配置重建`)
@@ -1381,6 +1968,193 @@ async function submitEditContainer() {
   } finally {
     editModal.busy = false
   }
+}
+
+// ==================== Container Upgrade (Pull & Smooth Recreate) ====================
+const upgradeModal = reactive({
+  open: false, active: false, id: '', name: '', image: '', usedProxy: '',
+  message: '', percent: 0, downloadedBytes: 0, totalBytes: 0, layers: [], error: ''
+})
+let upgradeAbortController = null
+
+function cancelUpgradeContainer() {
+  if (upgradeAbortController) {
+    upgradeAbortController.abort()
+    upgradeAbortController = null
+  }
+}
+
+async function confirmUpgradeContainer(c) {
+  if (!window.confirm(`确定拉取「${c.image}」最新镜像并平滑重建容器「${c.name}」吗？（重建失败会自动回滚原容器）`)) return
+  cancelUpgradeContainer()
+  Object.assign(upgradeModal, {
+    open: true, active: true, id: c.id, name: c.name, image: c.image, usedProxy: '',
+    message: '正在连接镜像仓库拉取最新版本…', percent: 0, downloadedBytes: 0, totalBytes: 0, layers: [], error: ''
+  })
+  upgradeAbortController = new AbortController()
+  try {
+    await adminApi.dockerUpgradeContainerStream(c.id, {
+      signal: upgradeAbortController.signal,
+      onEvent(eventName, payload) {
+        if (!payload) return
+        if (eventName === 'progress' || eventName === 'done') {
+          if (payload.used_proxy) upgradeModal.usedProxy = payload.used_proxy
+          if (payload.message) upgradeModal.message = payload.message
+          if (typeof payload.percent === 'number') {
+            upgradeModal.percent = Math.max(0, Math.min(100, Math.round(payload.percent)))
+          }
+          if (typeof payload.downloaded_bytes === 'number') upgradeModal.downloadedBytes = payload.downloaded_bytes
+          if (typeof payload.total_bytes === 'number') upgradeModal.totalBytes = payload.total_bytes
+          if (Array.isArray(payload.layers)) upgradeModal.layers = payload.layers
+        }
+      }
+    })
+    upgradeModal.active = false
+    upgradeModal.percent = 100
+    upgradeModal.message = `容器 ${c.name} 已更新并重建完成`
+    toast.success(`容器 ${c.name} 镜像已更新并平滑重建`)
+    await refreshAll()
+  } catch (err) {
+    upgradeModal.active = false
+    if (err.name === 'AbortError') {
+      upgradeModal.open = false
+      toast.info('已取消容器镜像更新')
+    } else {
+      upgradeModal.error = err.message || '容器更新失败'
+      toast.error(upgradeModal.error)
+    }
+  } finally {
+    upgradeAbortController = null
+  }
+}
+
+// ==================== Container Web Terminal (Exec Shell) ====================
+const execModal = reactive({
+  open: false, connecting: false, connected: false,
+  id: '', name: '', sessionId: '', shell: '/bin/sh',
+  output: '', cmd: '', history: [], historyIdx: -1
+})
+const execOutputEl = ref(null)
+const execInputEl = ref(null)
+let execAbortController = null
+
+function stripAnsi(str) {
+  return String(str || '')
+    .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
+    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+}
+
+async function openExecTerminal(c) {
+  await cleanupExecSession()
+  Object.assign(execModal, {
+    open: true, connecting: false, connected: false,
+    id: c.id, name: c.name, sessionId: '', shell: '/bin/sh',
+    output: '', cmd: '', history: [], historyIdx: -1
+  })
+  await reconnectExecTerminal()
+}
+
+async function reconnectExecTerminal() {
+  if (!execModal.id) return
+  await cleanupExecSession()
+  execModal.connecting = true
+  execModal.connected = false
+  execModal.output += (execModal.output ? '\n' : '') + `[正在连接 ${execModal.name} (${execModal.shell})…]\n`
+  try {
+    const started = await adminApi.dockerExecStart(execModal.id, { shell: execModal.shell, cols: 110, rows: 30 })
+    execModal.sessionId = started.session_id
+    execModal.connected = true
+    execModal.connecting = false
+    execAbortController = new AbortController()
+    nextTick(() => execInputEl.value?.focus())
+
+    adminApi.dockerExecStream(started.session_id, {
+      signal: execAbortController.signal,
+      onEvent(eventName, payload) {
+        if (eventName === 'output' && payload?.data) {
+          execModal.output += stripAnsi(payload.data)
+          if (execModal.output.length > 60000) {
+            execModal.output = execModal.output.slice(-50000)
+          }
+          nextTick(() => {
+            if (execOutputEl.value) execOutputEl.value.scrollTop = execOutputEl.value.scrollHeight
+          })
+        } else if (eventName === 'done') {
+          execModal.connected = false
+          execModal.output += '\n[终端会话已结束]\n'
+        }
+      }
+    }).catch(err => {
+      if (err.name !== 'AbortError') {
+        execModal.connected = false
+        execModal.output += `\n[连接断开: ${err.message}]\n`
+      }
+    })
+  } catch (err) {
+    execModal.connecting = false
+    execModal.connected = false
+    execModal.output += `[连接失败: ${err.message}]\n`
+    toast.error(err.message)
+  }
+}
+
+async function sendExecCommand() {
+  if (!execModal.connected || !execModal.sessionId) return
+  const line = execModal.cmd
+  execModal.cmd = ''
+  if (line.trim()) {
+    execModal.history.push(line)
+    if (execModal.history.length > 50) execModal.history.shift()
+    execModal.historyIdx = execModal.history.length
+  }
+  try {
+    await adminApi.dockerExecInput(execModal.sessionId, line + '\n')
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function sendExecControl(seq) {
+  if (!execModal.connected || !execModal.sessionId) return
+  try {
+    await adminApi.dockerExecInput(execModal.sessionId, seq)
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+function browseExecHistory(delta) {
+  if (!execModal.history.length) return
+  const next = execModal.historyIdx + delta
+  if (next < 0) execModal.historyIdx = 0
+  else if (next >= execModal.history.length) {
+    execModal.historyIdx = execModal.history.length
+    execModal.cmd = ''
+    return
+  } else {
+    execModal.historyIdx = next
+  }
+  execModal.cmd = execModal.history[execModal.historyIdx] || ''
+}
+
+async function cleanupExecSession() {
+  if (execAbortController) {
+    execAbortController.abort()
+    execAbortController = null
+  }
+  if (execModal.sessionId) {
+    const sid = execModal.sessionId
+    execModal.sessionId = ''
+    execModal.connected = false
+    await adminApi.dockerExecClose(sid).catch(() => {})
+  }
+}
+
+async function closeExecModal() {
+  execModal.open = false
+  await cleanupExecSession()
 }
 
 // ==================== Compose Create & Edit ====================
@@ -1457,6 +2231,30 @@ async function saveEditorStack(deploy) {
     toast.success(res.message || '配置已保存')
     await loadComposeStacks()
   } catch (err) {
+    toast.error(err.message)
+  } finally {
+    composeBusy.value = false
+  }
+}
+
+async function runComposeAction(action) {
+  if (!selectedStack.value) return
+  if (action === 'pull_up' && !window.confirm(`确定拉取编排「${selectedStack.value.project}」最新镜像并重建服务吗？`)) return
+  composeBusy.value = true
+  try {
+    const res = await adminApi.dockerComposeAction({
+      project: selectedStack.value.project,
+      path: editorFile.path || selectedStack.value.file_path || '',
+      action,
+      tail: 150
+    })
+    composeOutput.value = res.output || res.message || ''
+    if (action !== 'logs') {
+      toast.success(res.message || '编排操作已完成')
+      await loadComposeStacks()
+    }
+  } catch (err) {
+    composeOutput.value = err.message || '执行失败'
     toast.error(err.message)
   } finally {
     composeBusy.value = false
@@ -1804,7 +2602,7 @@ async function copyMountSnippet() {
 }
 
 onMounted(() => { refreshAll() })
-onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
+onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage(); cancelUpgradeContainer(); cleanupExecSession() })
 </script>
 
 <style scoped>
@@ -1862,9 +2660,9 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
   background: transparent !important; font-size: 12.5px; color: var(--ink);
 }
 
-.containers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.containers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 16px; align-items: stretch; }
 .container-card { padding: 18px; min-width: 0; }
-.container-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 12px; }
+.container-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 12px; height: 100%; }
 .container-card.inactive { opacity: 0.72; }
 .card-head { display: flex; align-items: center; gap: 12px; }
 .app-icon-wrap {
@@ -1929,7 +2727,7 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 
 /* Compose */
 .section-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.compose-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+.compose-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .compose-list { display: flex; flex-direction: column; gap: 10px; }
 .stack-item {
   width: 100%; text-align: left; padding: 14px; border-radius: var(--radius-card);
@@ -1940,9 +2738,13 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 .stack-path { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stack-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-secondary); }
 .tag-readonly { font-size: 11px; color: var(--warn); }
-.stack-empty { padding: 20px; text-align: center; font-size: 12.5px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius-md); }
+.stack-empty {
+  flex: 1; min-height: 160px; display: flex; align-items: center; justify-content: center;
+  padding: 20px; text-align: center; font-size: 12.5px; color: var(--muted);
+  border: 1px dashed var(--line); border-radius: var(--radius-md); background: var(--card-bg);
+}
 .compose-editor-card { padding: 18px; min-width: 0; }
-.compose-editor-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 14px; }
+.compose-editor-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 14px; height: 100%; }
 .editor-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 .editor-title h2 { margin: 0; font-size: 15px; }
 .editor-tabs { display: flex; gap: 6px; }
@@ -1953,10 +2755,11 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 .editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
 /* Resources & Settings */
-.resources-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
-.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.resources-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.settings-card-wide { grid-column: 1 / -1; }
 .res-card, .settings-card { padding: 18px; min-width: 0; }
-.res-card :deep(.card-inner), .settings-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 12px; }
+.res-card :deep(.card-inner), .settings-card :deep(.card-inner) { display: flex; flex-direction: column; gap: 12px; height: 100%; }
 .res-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
 .res-head h2 { margin: 0; font-size: 14.5px; display: inline-flex; align-items: baseline; gap: 6px; }
 .pull-row { display: flex; align-items: stretch; gap: 8px; }
@@ -2045,8 +2848,9 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 .proxy-test-box.is-bad {
   border: 1px solid rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); color: var(--bad);
 }
-.res-list { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
+.res-list { flex: 1; display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; }
 .res-empty {
+  flex: 1; min-height: 120px; display: flex; align-items: center; justify-content: center;
   padding: 18px 12px; text-align: center; font-size: 12px; color: var(--muted);
   border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--strip-bg);
 }
@@ -2056,7 +2860,8 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 }
 .res-info { min-width: 0; flex: 1; }
 .res-name { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-form { display: flex; flex-direction: column; gap: 14px; }
+.settings-form { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+.settings-form > .action-row { margin-top: auto; padding-top: 6px; }
 .field-label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--ink); min-width: 0; }
 .code-preview {
   margin: 0; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line);
@@ -2071,6 +2876,58 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
 .warn-note {
   margin: 0; padding: 10px 12px; border-radius: var(--radius-sm);
   background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(245, 158, 11, 0.3); color: var(--warn); font-size: 12px;
+}
+.missing-image-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.label-inline {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.struct-section {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: var(--strip-bg);
+}
+.struct-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.struct-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.struct-cols {
+  display: grid; gap: 8px; padding: 0 2px; font-size: 11px; color: var(--muted);
+}
+.struct-list { display: flex; flex-direction: column; gap: 8px; }
+.struct-list.is-muted { opacity: 0.55; }
+.struct-row { display: grid; align-items: center; gap: 8px; }
+.struct-cols-port { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr) 76px 30px; }
+.struct-cols-bind { grid-template-columns: minmax(0, 1.2fr) 16px minmax(0, 1fr) 108px 30px; }
+.struct-cols-env { grid-template-columns: minmax(0, 0.9fr) 16px minmax(0, 1.3fr) 30px; }
+.compose-lifecycle-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.compose-output-box {
+  display: flex; flex-direction: column; gap: 6px;
+  padding-top: 8px; border-top: 1px dashed var(--line);
+}
+.compose-log-pre {
+  margin: 0; max-height: 240px; overflow: auto;
+  padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: var(--strip-bg);
+  font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-all;
+}
+.exec-terminal-pre {
+  min-height: 320px; max-height: 55dvh; overflow-y: auto;
+  white-space: pre-wrap; word-break: break-all;
+}
+.exec-input-bar {
+  display: flex; align-items: center; gap: 8px;
+}
+.exec-prompt { font-weight: 700; color: var(--brand); }
+.exec-cmd-input { flex: 1; min-width: 0; height: 34px; }
+.struct-arrow { text-align: center; font-size: 12px; color: var(--muted); }
+.struct-del { padding: 0; width: 30px; height: 30px; justify-content: center; }
+.struct-empty {
+  padding: 10px 12px; text-align: center; font-size: 11.5px; color: var(--muted);
+  border: 1px dashed var(--line); border-radius: var(--radius-sm);
 }
 .muted-text { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
 .muted-small { font-size: 11.5px; color: var(--muted); font-weight: 400; }
@@ -2112,6 +2969,9 @@ onBeforeUnmount(() => { stopInstallPolling(); cancelPullImage() })
   .docker-page > .hub-tabs { align-self: stretch; }
   .summary-strip :deep(.card-inner) { grid-template-columns: minmax(0, 1fr); }
   .form-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .struct-cols { display: none; }
+  .struct-cols-port, .struct-cols-bind, .struct-cols-env { grid-template-columns: minmax(0, 1fr); }
+  .struct-arrow { display: none; }
   .search-box { width: 100%; }
   .filter-tools { width: 100%; }
   .install-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }

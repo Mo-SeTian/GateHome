@@ -22,22 +22,32 @@ func (a *Admin) dockerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/docker/proxy/apply", a.requireAuth(a.handleDockerApplyProxy))
 
 	mux.HandleFunc("GET /api/docker/containers", a.requireAuth(a.handleDockerListContainers))
+	mux.HandleFunc("GET /api/docker/containers/stats", a.requireAuth(a.handleDockerContainersStats))
 	mux.HandleFunc("POST /api/docker/containers", a.requireAuth(a.handleDockerCreateContainer))
 	mux.HandleFunc("GET /api/docker/containers/{id}", a.requireAuth(a.handleDockerInspectContainer))
 	mux.HandleFunc("POST /api/docker/containers/{id}/start", a.requireAuth(a.handleDockerContainerAction("start")))
 	mux.HandleFunc("POST /api/docker/containers/{id}/stop", a.requireAuth(a.handleDockerContainerAction("stop")))
 	mux.HandleFunc("POST /api/docker/containers/{id}/restart", a.requireAuth(a.handleDockerContainerAction("restart")))
 	mux.HandleFunc("POST /api/docker/containers/{id}/recreate", a.requireAuth(a.handleDockerRecreateContainer))
+	mux.HandleFunc("POST /api/docker/containers/{id}/upgrade", a.requireAuth(a.handleDockerUpgradeContainer))
+	mux.HandleFunc("POST /api/docker/containers/{id}/exec/start", a.requireAuth(a.handleDockerExecStart))
 	mux.HandleFunc("DELETE /api/docker/containers/{id}", a.requireAuth(a.handleDockerContainerAction("remove")))
 	mux.HandleFunc("GET /api/docker/containers/{id}/logs", a.requireAuth(a.handleDockerContainerLogs))
+
+	mux.HandleFunc("GET /api/docker/exec/{sid}/stream", a.requireAuth(a.handleDockerExecStream))
+	mux.HandleFunc("POST /api/docker/exec/{sid}/input", a.requireAuth(a.handleDockerExecInput))
+	mux.HandleFunc("POST /api/docker/exec/{sid}/resize", a.requireAuth(a.handleDockerExecResize))
+	mux.HandleFunc("DELETE /api/docker/exec/{sid}", a.requireAuth(a.handleDockerExecClose))
 
 	mux.HandleFunc("GET /api/docker/compose", a.requireAuth(a.handleDockerListCompose))
 	mux.HandleFunc("POST /api/docker/compose", a.requireAuth(a.handleDockerSaveCompose))
 	mux.HandleFunc("GET /api/docker/compose/file", a.requireAuth(a.handleDockerReadComposeFile))
 	mux.HandleFunc("PUT /api/docker/compose/file", a.requireAuth(a.handleDockerSaveCompose))
 	mux.HandleFunc("POST /api/docker/compose/validate", a.requireAuth(a.handleDockerValidateCompose))
+	mux.HandleFunc("POST /api/docker/compose/action", a.requireAuth(a.handleDockerComposeAction))
 
 	mux.HandleFunc("GET /api/docker/images", a.requireAuth(a.handleDockerListImages))
+	mux.HandleFunc("GET /api/docker/images/inspect", a.requireAuth(a.handleDockerInspectImage))
 	mux.HandleFunc("POST /api/docker/images/pull", a.requireAuth(a.handleDockerPullImage))
 	mux.HandleFunc("POST /api/docker/images/prune", a.requireAuth(a.handleDockerPruneImages))
 	mux.HandleFunc("DELETE /api/docker/images/{id}", a.requireAuth(a.handleDockerRemoveImage))
@@ -118,6 +128,15 @@ func (a *Admin) handleDockerListContainers(w http.ResponseWriter, r *http.Reques
 	jsonResponse(w, 200, map[string]any{"items": list})
 }
 
+func (a *Admin) handleDockerContainersStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := a.docker.ContainersStats(r.Context())
+	if err != nil {
+		apiError(w, 502, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"stats": stats})
+}
+
 func (a *Admin) handleDockerInspectContainer(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	detail, err := a.docker.InspectContainer(r.Context(), id)
@@ -157,6 +176,128 @@ func (a *Admin) handleDockerRecreateContainer(w http.ResponseWriter, r *http.Req
 		return
 	}
 	jsonResponse(w, 200, map[string]any{"id": newID, "ok": true})
+}
+
+func (a *Admin) handleDockerUpgradeContainer(w http.ResponseWriter, r *http.Request) {
+	extendDockerWriteDeadline(w)
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		apiError(w, 400, "缺少容器 ID")
+		return
+	}
+	if a.docker.GetConfig().ReadOnly {
+		apiError(w, 400, "当前 Docker 管理处于只读模式，禁止更新容器")
+		return
+	}
+
+	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+
+		newID, err := a.docker.UpgradeContainerWithProgress(r.Context(), id, func(p DockerPullProgress) {
+			writeDockerSSE(w, flusher, "progress", p)
+		})
+		if err != nil {
+			if r.Context().Err() == nil {
+				writeDockerSSE(w, flusher, "error", map[string]any{"error": err.Error()})
+			}
+			return
+		}
+		writeDockerSSE(w, flusher, "done", map[string]any{"ok": true, "id": newID, "percent": 100})
+		return
+	}
+
+	newID, err := a.docker.UpgradeContainerWithProgress(r.Context(), id, nil)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"id": newID, "ok": true})
+}
+
+func (a *Admin) handleDockerExecStart(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req DockerExecStartReq
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	res, err := a.docker.StartExecSession(r.Context(), id, req)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, res)
+}
+
+func (a *Admin) handleDockerExecStream(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	sid := strings.TrimSpace(r.PathValue("sid"))
+	if _, ok := a.docker.getExecSession(sid); !ok {
+		apiError(w, 404, "终端会话不存在或已关闭")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	err := a.docker.StreamExecOutput(r.Context(), sid, func(chunk string) {
+		writeDockerSSE(w, flusher, "output", map[string]any{"data": chunk})
+	})
+	if err != nil && r.Context().Err() == nil {
+		writeDockerSSE(w, flusher, "error", map[string]any{"error": err.Error()})
+		return
+	}
+	writeDockerSSE(w, flusher, "done", map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerExecInput(w http.ResponseWriter, r *http.Request) {
+	sid := strings.TrimSpace(r.PathValue("sid"))
+	var body struct {
+		Data string `json:"data"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		apiError(w, 400, "无效的输入数据")
+		return
+	}
+	if err := a.docker.WriteExecInput(sid, body.Data); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerExecResize(w http.ResponseWriter, r *http.Request) {
+	sid := strings.TrimSpace(r.PathValue("sid"))
+	var body struct {
+		Cols int `json:"cols"`
+		Rows int `json:"rows"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		apiError(w, 400, "无效的终端尺寸参数")
+		return
+	}
+	if err := a.docker.ResizeExecSession(r.Context(), sid, body.Cols, body.Rows); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"ok": true})
+}
+
+func (a *Admin) handleDockerExecClose(w http.ResponseWriter, r *http.Request) {
+	sid := strings.TrimSpace(r.PathValue("sid"))
+	a.docker.CloseExecSession(sid)
+	jsonResponse(w, 200, map[string]any{"ok": true})
 }
 
 func (a *Admin) handleDockerContainerAction(action string) http.HandlerFunc {
@@ -244,6 +385,21 @@ func (a *Admin) handleDockerValidateCompose(w http.ResponseWriter, r *http.Reque
 	jsonResponse(w, 200, map[string]any{"ok": true, "services": services})
 }
 
+func (a *Admin) handleDockerComposeAction(w http.ResponseWriter, r *http.Request) {
+	extendDockerWriteDeadline(w)
+	var req DockerComposeActionReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apiError(w, 400, "无效的 Compose 操作参数")
+		return
+	}
+	res, err := a.docker.ComposeAction(r.Context(), req)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, res)
+}
+
 func (a *Admin) handleDockerListImages(w http.ResponseWriter, r *http.Request) {
 	items, err := a.docker.ListImages(r.Context())
 	if err != nil {
@@ -251,6 +407,16 @@ func (a *Admin) handleDockerListImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonResponse(w, 200, map[string]any{"items": items})
+}
+
+func (a *Admin) handleDockerInspectImage(w http.ResponseWriter, r *http.Request) {
+	image := strings.TrimSpace(r.URL.Query().Get("image"))
+	info, err := a.docker.InspectImage(r.Context(), image)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	jsonResponse(w, 200, info)
 }
 
 func writeDockerSSE(w http.ResponseWriter, flusher http.Flusher, event string, payload any) {

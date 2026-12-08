@@ -160,9 +160,20 @@ export const adminApi = {
   dockerTestProxy: (proxy_url) => request('/api/docker/proxy/test', { method: 'POST', body: { proxy_url } }),
   dockerApplyProxy: (body) => request('/api/docker/proxy/apply', { method: 'POST', body }),
   dockerContainers: (signal) => request('/api/docker/containers', { signal }),
+  dockerContainersStats: (signal) => request('/api/docker/containers/stats', { signal }),
   dockerInspectContainer: (id, signal) => request(`/api/docker/containers/${encodeURIComponent(id)}`, { signal }),
   dockerCreateContainer: (body) => request('/api/docker/containers', { method: 'POST', body }),
   dockerRecreateContainer: (id, body) => request(`/api/docker/containers/${encodeURIComponent(id)}/recreate`, { method: 'POST', body }),
+  dockerUpgradeContainerStream: (id, { onEvent, signal } = {}) => requestStream(`/api/docker/containers/${encodeURIComponent(id)}/upgrade`, {
+    method: 'POST', body: {}, onEvent, signal
+  }),
+  dockerExecStart: (id, body) => request(`/api/docker/containers/${encodeURIComponent(id)}/exec/start`, { method: 'POST', body }),
+  dockerExecStream: (sid, { onEvent, signal } = {}) => requestStream(`/api/docker/exec/${encodeURIComponent(sid)}/stream`, {
+    method: 'GET', onEvent, signal
+  }),
+  dockerExecInput: (sid, data) => request(`/api/docker/exec/${encodeURIComponent(sid)}/input`, { method: 'POST', body: { data } }),
+  dockerExecResize: (sid, cols, rows) => request(`/api/docker/exec/${encodeURIComponent(sid)}/resize`, { method: 'POST', body: { cols, rows } }),
+  dockerExecClose: (sid) => request(`/api/docker/exec/${encodeURIComponent(sid)}`, { method: 'DELETE', body: {} }),
   dockerContainerAction: (id, action) => {
     if (action === 'remove') return request(`/api/docker/containers/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} })
     return request(`/api/docker/containers/${encodeURIComponent(id)}/${encodeURIComponent(action)}`, { method: 'POST', body: {} })
@@ -172,7 +183,9 @@ export const adminApi = {
   dockerReadComposeFile: (path, signal) => request(queryPath('/api/docker/compose/file', { path }), { signal }),
   dockerSaveCompose: (body) => request('/api/docker/compose', { method: 'POST', body }),
   dockerValidateCompose: (yaml) => request('/api/docker/compose/validate', { method: 'POST', body: { yaml } }),
+  dockerComposeAction: (body) => request('/api/docker/compose/action', { method: 'POST', body }),
   dockerImages: (signal) => request('/api/docker/images', { signal }),
+  dockerInspectImage: (image, signal) => request(queryPath('/api/docker/images/inspect', { image }), { signal }),
   dockerPullImage: (image) => request('/api/docker/images/pull', { method: 'POST', body: { image } }),
   dockerPullImageStream: (image, { onEvent, signal } = {}) => requestStream('/api/docker/images/pull', {
     method: 'POST', body: { image }, onEvent, signal

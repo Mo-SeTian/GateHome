@@ -182,6 +182,20 @@ type DockerVolumeSummary struct {
 	CreatedAt  string `json:"created_at,omitempty"`
 }
 
+type DockerContainerStat struct {
+	ID         string  `json:"id"`
+	CPUPercent float64 `json:"cpu_percent"`
+	MemUsage   uint64  `json:"mem_usage"`
+	MemLimit   uint64  `json:"mem_limit"`
+	MemPercent float64 `json:"mem_percent"`
+}
+
+type DockerImageInspect struct {
+	Image        string   `json:"image"`
+	ExposedPorts []string `json:"exposed_ports"`
+	Volumes      []string `json:"volumes"`
+}
+
 type dockerManager struct {
 	mu                  sync.RWMutex
 	configPath          string
@@ -190,6 +204,9 @@ type dockerManager struct {
 
 	installMu  sync.Mutex
 	installJob DockerInstallStatus
+
+	execMu       sync.Mutex
+	execSessions map[string]*dockerExecSession
 }
 
 func (m *dockerManager) setMihomoProxyProvider(fn func() (string, bool)) {
@@ -204,7 +221,8 @@ func newDockerManager(paths StoragePaths) *dockerManager {
 		cfgPath = filepath.Join(paths.Data, "docker_config.json")
 	}
 	m := &dockerManager{
-		configPath: cfgPath,
+		configPath:   cfgPath,
+		execSessions: make(map[string]*dockerExecSession),
 		cfg: DockerConfig{
 			Endpoint:     defaultDockerEndpoint,
 			ComposeRoots: []string{"/opt/stacks"},
@@ -1414,17 +1432,10 @@ func (m *dockerManager) CreateContainer(ctx context.Context, req DockerContainer
 		ID string `json:"Id"`
 	}
 	if err := m.doJSON(ctx, "POST", path, payload, &created); err != nil {
-		// If image missing locally and pull wasn't requested, auto-pull once and retry.
 		if !req.PullImage && strings.Contains(strings.ToLower(err.Error()), "no such image") {
-			if pullErr := m.PullImage(ctx, req.Image); pullErr != nil {
-				return "", pullErr
-			}
-			if err2 := m.doJSON(ctx, "POST", path, payload, &created); err2 != nil {
-				return "", err2
-			}
-		} else {
-			return "", err
+			return "", fmt.Errorf("镜像「%s」尚未下载到本地，请先拉取镜像后再新建容器", req.Image)
 		}
+		return "", err
 	}
 	shouldStart := true
 	if req.Start != nil {
@@ -1528,6 +1539,218 @@ func (m *dockerManager) ListImages(ctx context.Context) ([]DockerImageSummary, e
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created > out[j].Created })
 	return out, nil
+}
+
+func (m *dockerManager) InspectImage(ctx context.Context, image string) (DockerImageInspect, error) {
+	image = strings.TrimSpace(image)
+	if image == "" {
+		return DockerImageInspect{}, errors.New("镜像名称不能为空")
+	}
+	var raw struct {
+		Config struct {
+			ExposedPorts map[string]any `json:"ExposedPorts"`
+			Volumes      map[string]any `json:"Volumes"`
+		} `json:"Config"`
+	}
+	if err := m.doJSON(ctx, "GET", "/images/"+url.PathEscape(image)+"/json", nil, &raw); err != nil {
+		return DockerImageInspect{}, err
+	}
+	ports := make([]string, 0, len(raw.Config.ExposedPorts))
+	for p := range raw.Config.ExposedPorts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			ports = append(ports, p)
+		}
+	}
+	sort.Strings(ports)
+	vols := make([]string, 0, len(raw.Config.Volumes))
+	for v := range raw.Config.Volumes {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			vols = append(vols, v)
+		}
+	}
+	sort.Strings(vols)
+	return DockerImageInspect{
+		Image:        image,
+		ExposedPorts: ports,
+		Volumes:      vols,
+	}, nil
+}
+
+func (m *dockerManager) InspectImageExposedPorts(ctx context.Context, image string) ([]string, error) {
+	info, err := m.InspectImage(ctx, image)
+	if err != nil {
+		return nil, err
+	}
+	return info.ExposedPorts, nil
+}
+
+func (m *dockerManager) ContainersStats(ctx context.Context) (map[string]DockerContainerStat, error) {
+	list, err := m.ListContainers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	running := make([]DockerContainerSummary, 0, len(list))
+	for _, c := range list {
+		if c.State == "running" {
+			running = append(running, c)
+		}
+	}
+	res := make(map[string]DockerContainerStat, len(running))
+	if len(running) == 0 {
+		return res, nil
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+
+	for _, c := range running {
+		c := c
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+
+			statCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			stat, err := m.containerStatOnce(statCtx, c.ID)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			res[c.ID] = stat
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return res, nil
+}
+
+func (m *dockerManager) containerStatOnce(ctx context.Context, id string) (DockerContainerStat, error) {
+	var raw struct {
+		CPUStats struct {
+			CPUUsage struct {
+				TotalUsage  uint64   `json:"total_usage"`
+				PercpuUsage []uint64 `json:"percpu_usage"`
+			} `json:"cpu_usage"`
+			SystemCPUUsage uint64 `json:"system_cpu_usage"`
+			OnlineCPUs     uint32 `json:"online_cpus"`
+		} `json:"cpu_stats"`
+		PreCPUStats struct {
+			CPUUsage struct {
+				TotalUsage uint64 `json:"total_usage"`
+			} `json:"cpu_usage"`
+			SystemCPUUsage uint64 `json:"system_cpu_usage"`
+		} `json:"precpu_stats"`
+		MemoryStats struct {
+			Usage uint64            `json:"usage"`
+			Limit uint64            `json:"limit"`
+			Stats map[string]uint64 `json:"stats"`
+		} `json:"memory_stats"`
+	}
+	if err := m.doJSONWithEndpoint(ctx, "", "GET", "/containers/"+url.PathEscape(id)+"/stats?stream=0", nil, &raw, 4*time.Second); err != nil {
+		return DockerContainerStat{}, err
+	}
+
+	cpuPct := 0.0
+	if raw.CPUStats.CPUUsage.TotalUsage >= raw.PreCPUStats.CPUUsage.TotalUsage &&
+		raw.CPUStats.SystemCPUUsage > raw.PreCPUStats.SystemCPUUsage {
+		cpuDelta := float64(raw.CPUStats.CPUUsage.TotalUsage - raw.PreCPUStats.CPUUsage.TotalUsage)
+		sysDelta := float64(raw.CPUStats.SystemCPUUsage - raw.PreCPUStats.SystemCPUUsage)
+		cpus := float64(raw.CPUStats.OnlineCPUs)
+		if cpus == 0 {
+			cpus = float64(len(raw.CPUStats.CPUUsage.PercpuUsage))
+		}
+		if cpus == 0 {
+			cpus = 1
+		}
+		cpuPct = (cpuDelta / sysDelta) * cpus * 100.0
+		if cpuPct < 0 {
+			cpuPct = 0
+		}
+	}
+
+	memUsage := raw.MemoryStats.Usage
+	if cache := raw.MemoryStats.Stats["inactive_file"]; cache > 0 && memUsage > cache {
+		memUsage -= cache
+	} else if cache := raw.MemoryStats.Stats["cache"]; cache > 0 && memUsage > cache {
+		memUsage -= cache
+	}
+	memLimit := raw.MemoryStats.Limit
+	memPct := 0.0
+	if memLimit > 0 {
+		memPct = float64(memUsage) / float64(memLimit) * 100.0
+	}
+
+	return DockerContainerStat{
+		ID:         id,
+		CPUPercent: cpuPct,
+		MemUsage:   memUsage,
+		MemLimit:   memLimit,
+		MemPercent: memPct,
+	}, nil
+}
+
+func (m *dockerManager) UpgradeContainerWithProgress(ctx context.Context, id string, onProgress func(DockerPullProgress)) (string, error) {
+	if m.GetConfig().ReadOnly {
+		return "", errors.New("当前 Docker 管理处于只读模式，禁止更新容器")
+	}
+	old, err := m.InspectContainer(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(old.Image) == "" {
+		return "", errors.New("无法识别容器镜像名称")
+	}
+	if err := m.PullImageWithProgress(ctx, old.Image, func(p DockerPullProgress) {
+		if onProgress != nil {
+			// Cap pull phase at 90% so recreate step gets 90% -> 100%
+			if p.Done {
+				p.Done = false
+				p.Percent = 90
+				p.Phase = "recreating"
+				p.Message = fmt.Sprintf("镜像已拉取完成，正在平滑重建容器 %s…", old.Name)
+			} else if p.Percent > 90 {
+				p.Percent = 90
+			}
+			onProgress(p)
+		}
+	}); err != nil {
+		return "", err
+	}
+
+	newID, err := m.RecreateContainer(ctx, id, DockerContainerCreateReq{
+		Name:          old.Name,
+		Image:         old.Image,
+		RestartPolicy: old.RestartPolicy,
+		NetworkMode:   old.NetworkMode,
+		Ports:         old.Ports,
+		Env:           old.Env,
+		Binds:         old.Binds,
+		Cmd:           old.Cmd,
+		Labels:        old.Labels,
+		PullImage:     false,
+	})
+	if err != nil {
+		return "", err
+	}
+	if onProgress != nil {
+		onProgress(DockerPullProgress{
+			Image:   old.Image,
+			Phase:   "done",
+			Message: fmt.Sprintf("容器 %s 已升级并重建完成", old.Name),
+			Percent: 100,
+			Done:    true,
+		})
+	}
+	return newID, nil
 }
 
 func (m *dockerManager) RemoveImage(ctx context.Context, id string) error {

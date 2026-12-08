@@ -47,6 +47,19 @@ type DockerComposeSaveReq struct {
 	Deploy  bool   `json:"deploy"`
 }
 
+type DockerComposeActionReq struct {
+	Project string `json:"project"`
+	Path    string `json:"path,omitempty"`
+	Action  string `json:"action"` // "up" | "stop" | "restart" | "pull_up" | "logs"
+	Tail    int    `json:"tail,omitempty"`
+}
+
+type DockerComposeActionRes struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+	Output  string `json:"output,omitempty"`
+}
+
 type composeDocument struct {
 	Name     string                           `yaml:"name"`
 	Services map[string]composeServiceSection `yaml:"services"`
@@ -505,4 +518,173 @@ func parseComposeEnv(raw any, dotenv map[string]string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func (m *dockerManager) ComposeAction(ctx context.Context, req DockerComposeActionReq) (DockerComposeActionRes, error) {
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	project := strings.TrimSpace(req.Project)
+	filePath := strings.TrimSpace(req.Path)
+	if project == "" {
+		return DockerComposeActionRes{}, errors.New("缺少 Compose 项目名称")
+	}
+	if action != "logs" && m.GetConfig().ReadOnly {
+		return DockerComposeActionRes{}, errors.New("当前 Docker 管理处于只读模式，禁止执行编排操作")
+	}
+	switch action {
+	case "up", "stop", "restart", "pull_up", "logs":
+	default:
+		return DockerComposeActionRes{}, fmt.Errorf("不支持的 Compose 操作: %s", action)
+	}
+
+	tail := req.Tail
+	if tail <= 0 || tail > 1000 {
+		tail = 150
+	}
+
+	// Prefer native `docker compose` CLI when file path is valid & within whitelist on Linux host.
+	cfg := m.GetConfig()
+	canCLI := !detectInContainer() && strings.HasPrefix(cfg.Endpoint, "unix://") && filePath != "" && m.isPathWithinComposeRoots(filePath)
+	if canCLI {
+		if _, err := exec.LookPath("docker"); err == nil && exec.Command("docker", "compose", "version").Run() == nil {
+			var cliArgs []string
+			var okMsg string
+			switch action {
+			case "up":
+				cliArgs = []string{"compose", "-f", filePath, "-p", project, "up", "-d", "--remove-orphans"}
+				okMsg = fmt.Sprintf("编排 %s 已启动", project)
+			case "stop":
+				cliArgs = []string{"compose", "-f", filePath, "-p", project, "stop"}
+				okMsg = fmt.Sprintf("编排 %s 已停止", project)
+			case "restart":
+				cliArgs = []string{"compose", "-f", filePath, "-p", project, "restart"}
+				okMsg = fmt.Sprintf("编排 %s 已重启", project)
+			case "pull_up":
+				pullCmd := exec.CommandContext(ctx, "docker", "compose", "-f", filePath, "-p", project, "pull")
+				pullCmd.Dir = filepath.Dir(filePath)
+				pullCmd.Env = append(os.Environ(), "DOCKER_HOST="+cfg.Endpoint)
+				pullOut, pullErr := pullCmd.CombinedOutput()
+				if pullErr != nil {
+					return DockerComposeActionRes{}, fmt.Errorf("拉取编排镜像失败: %s (%v)", strings.TrimSpace(string(pullOut)), pullErr)
+				}
+				upCmd := exec.CommandContext(ctx, "docker", "compose", "-f", filePath, "-p", project, "up", "-d", "--remove-orphans")
+				upCmd.Dir = filepath.Dir(filePath)
+				upCmd.Env = append(os.Environ(), "DOCKER_HOST="+cfg.Endpoint)
+				upOut, upErr := upCmd.CombinedOutput()
+				combined := strings.TrimSpace(string(pullOut) + "\n" + string(upOut))
+				if upErr != nil {
+					return DockerComposeActionRes{}, fmt.Errorf("编排重建失败: %s (%v)", combined, upErr)
+				}
+				return DockerComposeActionRes{
+					OK:      true,
+					Message: fmt.Sprintf("编排 %s 已拉取最新镜像并重建完成", project),
+					Output:  combined,
+				}, nil
+			case "logs":
+				cliArgs = []string{"compose", "-f", filePath, "-p", project, "logs", "--no-color", fmt.Sprintf("--tail=%d", tail)}
+				okMsg = fmt.Sprintf("已获取编排 %s 日志", project)
+			}
+			cmd := exec.CommandContext(ctx, "docker", cliArgs...)
+			cmd.Dir = filepath.Dir(filePath)
+			cmd.Env = append(os.Environ(), "DOCKER_HOST="+cfg.Endpoint)
+			out, err := cmd.CombinedOutput()
+			text := strings.TrimSpace(string(out))
+			if err != nil {
+				return DockerComposeActionRes{}, fmt.Errorf("docker compose %s 失败: %s (%v)", action, text, err)
+			}
+			return DockerComposeActionRes{OK: true, Message: okMsg, Output: text}, nil
+		}
+	}
+
+	// Fallback: operate project containers via Docker Engine API.
+	containers, err := m.ListContainers(ctx)
+	if err != nil {
+		return DockerComposeActionRes{}, err
+	}
+	var targets []DockerContainerSummary
+	for _, c := range containers {
+		if c.ComposeProject == project {
+			targets = append(targets, c)
+		}
+	}
+	if len(targets) == 0 {
+		if (action == "up" || action == "pull_up") && filePath != "" && m.isPathWithinComposeRoots(filePath) {
+			f, err := m.ReadComposeFile(filePath)
+			if err != nil {
+				return DockerComposeActionRes{}, err
+			}
+			doc, err := ValidateComposeYAML(f.YAML)
+			if err != nil {
+				return DockerComposeActionRes{}, err
+			}
+			if action == "pull_up" {
+				for _, svc := range doc.Services {
+					if img := strings.TrimSpace(svc.Image); img != "" {
+						if err := m.PullImage(ctx, img); err != nil {
+							return DockerComposeActionRes{}, err
+						}
+					}
+				}
+			}
+			msg, err := m.deployCompose(ctx, project, filePath, doc, f.Env)
+			if err != nil {
+				return DockerComposeActionRes{}, err
+			}
+			return DockerComposeActionRes{OK: true, Message: msg, Output: msg}, nil
+		}
+		return DockerComposeActionRes{}, fmt.Errorf("未找到编排项目 %s 关联的容器", project)
+	}
+
+	var logBuf strings.Builder
+	for _, c := range targets {
+		switch action {
+		case "up":
+			if c.State != "running" {
+				if err := m.ContainerAction(ctx, c.ID, "start"); err != nil {
+					return DockerComposeActionRes{}, fmt.Errorf("启动服务 %s 失败: %w", c.Name, err)
+				}
+				fmt.Fprintf(&logBuf, "[启动] %s\n", c.Name)
+			} else {
+				fmt.Fprintf(&logBuf, "[运行中] %s\n", c.Name)
+			}
+		case "stop":
+			if c.State == "running" {
+				if err := m.ContainerAction(ctx, c.ID, "stop"); err != nil {
+					return DockerComposeActionRes{}, fmt.Errorf("停止服务 %s 失败: %w", c.Name, err)
+				}
+				fmt.Fprintf(&logBuf, "[已停止] %s\n", c.Name)
+			} else {
+				fmt.Fprintf(&logBuf, "[已处于停止] %s\n", c.Name)
+			}
+		case "restart":
+			if err := m.ContainerAction(ctx, c.ID, "restart"); err != nil {
+				return DockerComposeActionRes{}, fmt.Errorf("重启服务 %s 失败: %w", c.Name, err)
+			}
+			fmt.Fprintf(&logBuf, "[已重启] %s\n", c.Name)
+		case "pull_up":
+			if _, err := m.UpgradeContainerWithProgress(ctx, c.ID, nil); err != nil {
+				return DockerComposeActionRes{}, fmt.Errorf("升级服务 %s 失败: %w", c.Name, err)
+			}
+			fmt.Fprintf(&logBuf, "[已拉取最新镜像并重建] %s (%s)\n", c.Name, c.Image)
+		case "logs":
+			logs, err := m.ContainerLogs(ctx, c.ID, tail)
+			if err != nil {
+				fmt.Fprintf(&logBuf, "=== %s (读取失败: %v) ===\n", c.Name, err)
+			} else {
+				fmt.Fprintf(&logBuf, "=== %s ===\n%s\n", c.Name, strings.TrimSpace(logs))
+			}
+		}
+	}
+
+	verbs := map[string]string{
+		"up":      "已启动",
+		"stop":    "已停止",
+		"restart": "已重启",
+		"pull_up": "已拉取最新镜像并重建",
+		"logs":    "日志已加载",
+	}
+	return DockerComposeActionRes{
+		OK:      true,
+		Message: fmt.Sprintf("编排 %s %s（共 %d 个容器）", project, verbs[action], len(targets)),
+		Output:  strings.TrimSpace(logBuf.String()),
+	}, nil
 }
