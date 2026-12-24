@@ -26,6 +26,7 @@
               :value="selectedNode.name"
               placeholder="例如：主路由 / 群晖 NAS / OpenWrt VM"
               @input="emit('update-node', { name: $event.target.value })"
+              @blur="!$event.target.value.trim() && emit('update-node', { name: nodeTypeLabel(selectedNode.type) }, true)"
               @change="emit('commit-history')"
             />
           </div>
@@ -157,6 +158,7 @@
                     aria-label="网口名称"
                     placeholder="如 LAN1 / eth0"
                     @input="emit('update-port', { portId: port.id, patch: { name: $event.target.value }, commit: false })"
+                    @blur="!$event.target.value.trim() && emit('update-port', { portId: port.id, patch: { name: `P${nodePorts.indexOf(port) + 1}` }, commit: true })"
                     @change="emit('commit-history')"
                   />
                   <input
@@ -667,6 +669,7 @@
               :value="canvas.name"
               placeholder="例如：我家网络 / 朋友家设计方案"
               @input="emit('update-canvas', { name: $event.target.value })"
+              @blur="!$event.target.value.trim() && emit('update-canvas', { name: '未命名网络拓扑' })"
               @change="emit('commit-history')"
             />
           </div>
@@ -1171,6 +1174,12 @@ async function copyText(text) {
   font-size: 11px;
   font-weight: 600;
   color: var(--brand-cyan);
+}
+
+.theme-light .topo-ports-stat,
+.theme-light .topo-port-rate-input,
+.theme-light .topo-port-rate-pill {
+  color: #0e7490;
 }
 
 .topo-port-stepper-row {

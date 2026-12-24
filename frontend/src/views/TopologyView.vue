@@ -604,6 +604,7 @@ import {
   createTopologyId,
   duplicateCanvas,
   exportCanvasToJSON,
+  findInterfaceAtWorldPoint,
   getColorMeta,
   getInterfacePortPosition,
   getNodeDimensions,
@@ -612,6 +613,7 @@ import {
   inferOppositePort,
   parseImportedCanvasJSON,
   resizeNodePorts,
+  sanitizeCanvasForSave,
   snapValue
 } from '@/api/topology'
 import IconPickerModal from '@/components/IconPickerModal.vue'
@@ -944,13 +946,12 @@ async function saveDocument() {
   if (saving.value || !canvases.value.length) return
   saving.value = true
   try {
+    const cleanedCanvases = canvases.value.map((c, idx) => sanitizeCanvasForSave(c, idx))
+    canvases.value = cleanedCanvases
     const payload = {
       version: 1,
       active_canvas_id: activeCanvasId.value,
-      canvases: canvases.value.map(c => ({
-        ...c,
-        updated_at: new Date().toISOString()
-      }))
+      canvases: cleanedCanvases
     }
     const saved = await adminApi.saveTopology(payload)
     if (Array.isArray(saved?.canvases) && saved.canvases.length) {
@@ -1137,7 +1138,8 @@ function onStagePointerDown(event) {
     startClientX: event.clientX,
     startClientY: event.clientY,
     originX: viewport.value.x,
-    originY: viewport.value.y
+    originY: viewport.value.y,
+    moved: false
   }
   window.addEventListener('pointermove', onWindowPointerMove)
   window.addEventListener('pointerup', onWindowPointerUp)
@@ -1381,8 +1383,11 @@ function onWindowPointerMove(event) {
   if (!state || !activeCanvas.value) return
 
   if (state.kind === 'pan') {
-    activeCanvas.value.viewport.x = Math.round((state.originX + event.clientX - state.startClientX) * 10) / 10
-    activeCanvas.value.viewport.y = Math.round((state.originY + event.clientY - state.startClientY) * 10) / 10
+    const pdx = event.clientX - state.startClientX
+    const pdy = event.clientY - state.startClientY
+    if (Math.abs(pdx) > 3 || Math.abs(pdy) > 3) state.moved = true
+    activeCanvas.value.viewport.x = Math.round((state.originX + pdx) * 10) / 10
+    activeCanvas.value.viewport.y = Math.round((state.originY + pdy) * 10) / 10
     return
   }
 
@@ -1432,14 +1437,31 @@ function onWindowPointerMove(event) {
 
   if (state.kind === 'connect') {
     const worldPt = screenToWorld(event.clientX, event.clientY)
+    // Dynamically flip source interface departure side (top vs bottom) so draft preview never loops unnecessarily
+    if (state.sourceInterfaceId) {
+      const srcNode = activeCanvas.value.nodes.find(n => n.id === state.sourceNodeId)
+      if (srcNode) {
+        const srcDims = getNodeDimensions(srcNode)
+        const srcSide = worldPt.y < srcNode.y + srcDims.height / 2 - 20 ? 'top' : 'bottom'
+        const srcPos = getInterfacePortPosition(srcNode, state.sourceInterfaceId, srcSide)
+        if (srcPos) {
+          state.sourcePort = srcSide
+          state.start = srcPos
+        }
+      }
+    }
     const hitNode = findTargetNodeAtPoint(worldPt, state.sourceNodeId)
     hoverTargetNodeId.value = hitNode ? hitNode.id : null
-    if (hoverTargetIface.value) {
-      const targetNode = activeCanvas.value.nodes.find(n => n.id === hoverTargetIface.value.nodeId)
+    // Geometric interface port hit-testing (supports fast drag & touch devices where pointerenter doesn't fire)
+    const geomIface = hitNode ? findInterfaceAtWorldPoint(hitNode, worldPt) : null
+    const effectiveTargetIface = hoverTargetIface.value || (geomIface ? { nodeId: hitNode.id, portId: geomIface.id } : null)
+    state.resolvedTargetIface = effectiveTargetIface
+    if (effectiveTargetIface) {
+      const targetNode = activeCanvas.value.nodes.find(n => n.id === effectiveTargetIface.nodeId)
       if (targetNode) {
         const srcNode = activeCanvas.value.nodes.find(n => n.id === state.sourceNodeId)
         const side = srcNode && srcNode.y <= targetNode.y ? 'top' : 'bottom'
-        const pos = getInterfacePortPosition(targetNode, hoverTargetIface.value.portId, side)
+        const pos = getInterfacePortPosition(targetNode, effectiveTargetIface.portId, side)
         if (pos) {
           state.targetPort = side
           state.current = pos
@@ -1476,17 +1498,23 @@ function onWindowPointerUp() {
     return
   }
 
-  if ((state.kind === 'drag-node' || state.kind === 'drag-zone' || state.kind === 'resize-zone') && state.moved) {
+  if (state.kind === 'pan' && !state.moved && isCompactLayout.value) {
+    inspectorOpen.value = false
+    paletteCollapsed.value = true
+  } else if ((state.kind === 'drag-node' || state.kind === 'drag-zone' || state.kind === 'resize-zone') && state.moved) {
     pushHistory(true)
+  } else if ((state.kind === 'drag-node' || state.kind === 'drag-zone') && !state.moved) {
+    inspectorOpen.value = true
   } else if (state.kind === 'connect') {
     const geometricHit = findTargetNodeAtPoint(state.current, state.sourceNodeId)
-    const targetId = hoverTargetIface.value?.nodeId || hoverTargetPort.value?.nodeId || geometricHit?.id || hoverTargetNodeId.value
+    const resolvedIface = hoverTargetIface.value || state.resolvedTargetIface || null
+    const targetId = resolvedIface?.nodeId || hoverTargetPort.value?.nodeId || geometricHit?.id || hoverTargetNodeId.value
     if (targetId && targetId !== state.sourceNodeId) {
       const targetNode = activeCanvas.value.nodes.find(n => n.id === targetId)
       if (targetNode) {
         const srcNode = activeCanvas.value.nodes.find(n => n.id === state.sourceNodeId)
         const srcIfaceId = state.sourceInterfaceId || ''
-        const dstIfaceId = hoverTargetIface.value?.nodeId === targetId ? hoverTargetIface.value.portId : ''
+        const dstIfaceId = resolvedIface?.nodeId === targetId ? resolvedIface.portId : ''
         // Remove previous physical link if reusing a specific interface port
         if (srcIfaceId) {
           activeCanvas.value.edges = activeCanvas.value.edges.filter(
@@ -1647,6 +1675,22 @@ function updateSelectedEdge(patch, commit = false) {
   if (selection.value?.kind !== 'edge' || !activeCanvas.value) return
   const edge = activeCanvas.value.edges.find(e => e.id === selection.value.id)
   if (!edge) return
+  if (patch.source_interface_id) {
+    activeCanvas.value.edges = activeCanvas.value.edges.filter(
+      e => e.id === edge.id || (
+        !(e.source === edge.source && e.source_interface_id === patch.source_interface_id) &&
+        !(e.target === edge.source && e.target_interface_id === patch.source_interface_id)
+      )
+    )
+  }
+  if (patch.target_interface_id) {
+    activeCanvas.value.edges = activeCanvas.value.edges.filter(
+      e => e.id === edge.id || (
+        !(e.source === edge.target && e.source_interface_id === patch.target_interface_id) &&
+        !(e.target === edge.target && e.target_interface_id === patch.target_interface_id)
+      )
+    )
+  }
   Object.assign(edge, patch)
   dirty.value = true
   if (commit) pushHistory(true)
@@ -2465,7 +2509,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
   cursor: pointer;
-  z-index: 6;
+  z-index: 13;
   transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 
@@ -2636,6 +2680,10 @@ onBeforeUnmount(() => {
 .topo-port-tooltip code {
   color: var(--brand-cyan);
   font-weight: 700;
+}
+
+.theme-light .topo-port-tooltip code {
+  color: #0e7490;
 }
 
 .topo-port-tooltip-muted {

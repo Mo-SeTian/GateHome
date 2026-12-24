@@ -7,11 +7,13 @@ import {
   createHomeTemplateCanvas,
   duplicateCanvas,
   exportCanvasToJSON,
+  findInterfaceAtWorldPoint,
   getInterfacePortPosition,
   getNodePortLayout,
   getPortPosition,
   parseImportedCanvasJSON,
   resizeNodePorts,
+  sanitizeCanvasForSave,
   snapValue
 } from './topology.js'
 
@@ -94,4 +96,59 @@ test('computeFitViewport centers content inside container bounds', () => {
   assert.ok(Number.isFinite(vp.x) && Number.isFinite(vp.y))
   const mobileVp = computeFitViewport(template, 356, 680)
   assert.ok(mobileVp.zoom >= 0.22 && mobileVp.zoom < 0.35)
+})
+
+test('findInterfaceAtWorldPoint hits exact interface slot across single and multi-row port bars', () => {
+  const sw = {
+    id: 'sw1',
+    type: 'switch',
+    size: 'normal',
+    x: 100,
+    y: 200,
+    ports: resizeNodePorts({ type: 'switch', ports: [] }, 16).ports
+  }
+  const posP3 = getInterfacePortPosition(sw, sw.ports[2].id, 'bottom')
+  // Hit first row P3 (approx 42px above bottom of 2-row bar)
+  const hitRow1 = findInterfaceAtWorldPoint(sw, { x: posP3.x, y: posP3.y - 54 })
+  assert.equal(hitRow1?.id, sw.ports[2].id)
+  // Hit second row P11 (same column 2, row 2 -> index 10)
+  const hitRow2 = findInterfaceAtWorldPoint(sw, { x: posP3.x, y: posP3.y - 18 })
+  assert.equal(hitRow2?.id, sw.ports[10].id)
+  // Outside node returns null
+  assert.equal(findInterfaceAtWorldPoint(sw, { x: 20, y: 20 }), null)
+})
+
+test('sanitizeCanvasForSave and parseImportedCanvasJSON clean empty names, unsafe URLs, and invalid coords', () => {
+  const dirtyRaw = JSON.stringify({
+    canvas: {
+      name: '   ',
+      nodes: [
+        {
+          id: 'n1',
+          type: 'vm',
+          name: '   ',
+          url: 'javascript:alert(1)',
+          icon: '/icons/../secret.svg',
+          x: 'not-a-number',
+          y: 120,
+          ports: [{ id: 'p1', name: '  ', rate: '2.5G' }]
+        }
+      ],
+      edges: [
+        { id: 'e1', source: 'n1', target: 'missing' }
+      ]
+    }
+  })
+  const imported = parseImportedCanvasJSON(dirtyRaw)
+  assert.equal(imported.name, '导入的拓扑图')
+  assert.equal(imported.nodes[0].name, '虚拟机')
+  assert.equal(imported.nodes[0].url, '')
+  assert.equal(imported.nodes[0].icon, '')
+  assert.equal(imported.nodes[0].x, 0)
+  assert.equal(imported.nodes[0].ports[0].name, 'eth0')
+  assert.equal(imported.edges.length, 0)
+
+  const saved = sanitizeCanvasForSave({ id: 'c1', name: '', nodes: [{ id: 'a', type: 'router', name: '' }], edges: [], zones: [] }, 0)
+  assert.equal(saved.name, '网络拓扑 1')
+  assert.equal(saved.nodes[0].name, '主路由')
 })

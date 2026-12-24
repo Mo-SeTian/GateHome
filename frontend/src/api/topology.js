@@ -175,6 +175,28 @@ export function getInterfacePortPosition(node, interfaceId, side = 'bottom') {
   return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }
 }
 
+export function findInterfaceAtWorldPoint(node, point) {
+  const layout = getNodePortLayout(node)
+  if (!layout.count || !point) return null
+  const barTop = node.y + (layout.height - layout.barHeight)
+  const barBottom = node.y + layout.height
+  if (point.x < node.x || point.x > node.x + layout.width || point.y < barTop - 4 || point.y > barBottom + 8) {
+    return null
+  }
+  const padX = 8
+  const padY = 7
+  const gap = 4
+  const slotH = 34
+  const innerW = layout.width - padX * 2
+  const slotW = (innerW - (layout.cols - 1) * gap) / layout.cols
+  const relX = Math.max(0, Math.min(innerW - 0.1, point.x - node.x - padX))
+  const relY = Math.max(0, Math.min(layout.barHeight - padY * 2 - 0.1, point.y - barTop - padY))
+  const col = Math.min(layout.cols - 1, Math.max(0, Math.floor(relX / (slotW + gap))))
+  const row = Math.min(layout.rows - 1, Math.max(0, Math.floor(relY / (slotH + gap))))
+  const idx = row * layout.cols + col
+  return node.ports[idx] || null
+}
+
 export function getPortVector(port) {
   switch (port) {
     case 'top': return { dx: 0, dy: -1 }
@@ -291,9 +313,19 @@ function computeOrthogonalPoints(start, sourcePort, end, targetPort) {
       pts.push({ x: safeMidX, y: p1.y }, { x: safeMidX, y: p2.y })
     }
   } else if (sHoriz && !tHoriz) {
-    pts.push({ x: p2.x, y: p1.y })
+    const wouldCrossTarget = (tv.dy < 0 && p1.y > p2.y) || (tv.dy > 0 && p1.y < p2.y)
+    if (wouldCrossTarget) {
+      pts.push({ x: p1.x, y: p2.y })
+    } else {
+      pts.push({ x: p2.x, y: p1.y })
+    }
   } else {
-    pts.push({ x: p1.x, y: p2.y })
+    const wouldCrossSource = (sv.dy > 0 && p2.y < p1.y) || (sv.dy < 0 && p2.y > p1.y)
+    if (wouldCrossSource) {
+      pts.push({ x: p2.x, y: p1.y })
+    } else {
+      pts.push({ x: p1.x, y: p2.y })
+    }
   }
 
   pts.push(p2, end)
@@ -465,16 +497,16 @@ export function createHomeTemplateCanvas(name = '家庭网络示范拓扑') {
     zones: [
       { id: zWeak, title: '弱电箱 · 光猫入户', x: 300, y: 20, width: 320, height: 196, color: 'cyan' },
       { id: zHost, title: 'PVE 宿主机 · 虚拟机集群', x: 240, y: 276, width: 580, height: 200, color: 'violet' },
-      { id: zRack, title: '书房机柜与全屋覆盖', x: 240, y: 536, width: 820, height: 196, color: 'brand' }
+      { id: zRack, title: '书房机柜与全屋覆盖', x: 240, y: 536, width: 880, height: 210, color: 'brand' }
     ],
     nodes: [
-      { id: nWan, type: 'internet', name: '千兆宽带', subtitle: '公网 IPv4 / IPv6', ip: 'WAN PPPoE', icon: '', color: 'cyan', size: 'normal', url: '', notes: '运营商入户光纤', x: 20, y: 80, ports: [] },
+      { id: nWan, type: 'internet', name: '千兆宽带', subtitle: '公网 IPv4 / IPv6', ip: 'WAN PPPoE', icon: '', color: 'cyan', size: 'normal', url: '', notes: '运营商入户光纤', x: 0, y: 100, ports: [] },
       { id: nModem, type: 'modem', name: '光猫 (桥接)', subtitle: '2.5G 桥接模式', ip: '192.168.100.1', icon: '', color: 'slate', size: 'normal', url: '', notes: 'LAN1 2.5G 口直连软路由拨号', x: 340, y: 68, ports: modemPorts },
       { id: nRouterVm, type: 'vm', name: 'OpenWrt 软路由', subtitle: 'PPPoE 拨号 / DHCP', ip: '192.168.1.1', icon: '', color: 'violet', size: 'normal', url: '', notes: 'PVE 虚拟机：eth0 接光猫，eth1 接交换机', x: 280, y: 324, ports: routerVmPorts },
       { id: nNasVm, type: 'vm', name: '群晖 NAS', subtitle: '照片 / 影音 / 备份', ip: '192.168.1.20', icon: '', color: 'amber', size: 'normal', url: '', notes: 'PVE 虚拟机：双 2.5G 网口接入交换机', x: 560, y: 324, ports: nasVmPorts },
       { id: nSwitch, type: 'switch', name: '核心 2.5G 交换机', subtitle: '6 口汇聚交换机', ip: '192.168.1.2', icon: '', color: 'cyan', size: 'normal', url: '', notes: 'P1 接主路由，P2 接 GateHome，P3/P4 接 NAS，P5 接 AP', x: 280, y: 584, ports: switchPorts },
-      { id: nGateHome, type: 'gateway', name: 'GateHome 网关', subtitle: '反向代理与远程回家', ip: '192.168.1.10', icon: '', color: 'brand', size: 'normal', url: '', notes: '统一域名入口与 TLS 证书', x: 700, y: 560, ports: [] },
-      { id: nAp, type: 'ap', name: '客厅无线 AP', subtitle: 'Wi-Fi 6 / Mesh 主节点', ip: '192.168.1.3', icon: '', color: 'emerald', size: 'normal', url: '', notes: 'PoE 供电覆盖全屋', x: 700, y: 656, ports: [] }
+      { id: nGateHome, type: 'gateway', name: 'GateHome 网关', subtitle: '反向代理与远程回家', ip: '192.168.1.10', icon: '', color: 'brand', size: 'normal', url: '', notes: '统一域名入口与 TLS 证书', x: 780, y: 564, ports: [] },
+      { id: nAp, type: 'ap', name: '客厅无线 AP', subtitle: 'Wi-Fi 6 / Mesh 主节点', ip: '192.168.1.3', icon: '', color: 'emerald', size: 'normal', url: '', notes: 'PoE 供电覆盖全屋', x: 780, y: 660, ports: [] }
     ],
     edges: [
       { id: createTopologyId('edge'), source: nWan, source_port: 'right', source_interface_id: '', target: nModem, target_port: 'left', target_interface_id: modemPorts[0].id, label: '光纤→PON', style: 'orthogonal', dashed: false, animated: true, color: 'cyan' },
@@ -547,6 +579,115 @@ export function exportCanvasToJSON(canvas) {
   )
 }
 
+function clampCoord(val, fallback = 0) {
+  const num = Number(val)
+  if (!Number.isFinite(num)) return fallback
+  return Math.max(-50000, Math.min(50000, Math.round(num * 10) / 10))
+}
+
+function cleanHttpUrl(raw) {
+  const s = String(raw || '').trim()
+  if (!s || s.length > 512) return ''
+  try {
+    const u = new URL(s)
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.host) return s
+  } catch {
+    // Drop invalid or unsafe URLs
+  }
+  return ''
+}
+
+function cleanIconRef(raw) {
+  const s = String(raw || '').trim()
+  if (!s.startsWith('/icons/') || s.length > 256 || s.includes('..') || s.includes('\\')) return ''
+  return s
+}
+
+export function sanitizeCanvasForSave(canvas, index = 0) {
+  const name = String(canvas?.name || '').trim().slice(0, 64) || `网络拓扑 ${index + 1}`
+  const description = String(canvas?.description || '').trim().slice(0, 200)
+  const vpRaw = canvas?.viewport || {}
+  const zoomNum = Number(vpRaw.zoom)
+  const viewport = {
+    x: clampCoord(vpRaw.x, 0),
+    y: clampCoord(vpRaw.y, 0),
+    zoom: Number.isFinite(zoomNum) && zoomNum > 0 ? Math.max(0.2, Math.min(3, zoomNum)) : 1
+  }
+
+  const zones = (Array.isArray(canvas?.zones) ? canvas.zones : []).slice(0, 40).map(z => ({
+    id: z.id || createTopologyId('zone'),
+    title: String(z.title || '').trim().slice(0, 64) || '未命名区域',
+    x: clampCoord(z.x, 0),
+    y: clampCoord(z.y, 0),
+    width: Math.max(120, Math.min(8000, clampCoord(z.width, 360))),
+    height: Math.max(80, Math.min(8000, clampCoord(z.height, 220))),
+    color: TOPOLOGY_COLOR_MAP[z.color] ? z.color : 'brand'
+  }))
+
+  const portSetByNode = new Map()
+  const nodes = (Array.isArray(canvas?.nodes) ? canvas.nodes : []).slice(0, 200).map((n, ni) => {
+    const type = TOPOLOGY_NODE_TYPE_MAP[n.type] ? n.type : 'custom'
+    const meta = TOPOLOGY_NODE_TYPE_MAP[type]
+    const ports = (Array.isArray(n.ports) ? n.ports : []).slice(0, MAX_PORTS_PER_NODE).map((p, pi) => ({
+      id: p?.id || createTopologyId('port'),
+      name: String(p?.name || '').trim().slice(0, 24) || buildNextPort(type, pi).name,
+      rate: String(p?.rate || '').trim().slice(0, 24)
+    }))
+    const nid = n.id || createTopologyId('node')
+    portSetByNode.set(nid, new Set(ports.map(p => p.id)))
+    return {
+      id: nid,
+      type,
+      name: String(n.name || '').trim().slice(0, 64) || meta.defaultName || `设备 ${ni + 1}`,
+      subtitle: String(n.subtitle || '').trim().slice(0, 80),
+      ip: String(n.ip || '').trim().slice(0, 80),
+      icon: cleanIconRef(n.icon),
+      color: TOPOLOGY_COLOR_MAP[n.color] ? n.color : meta.defaultColor,
+      size: n.size === 'compact' ? 'compact' : 'normal',
+      url: cleanHttpUrl(n.url),
+      notes: String(n.notes || '').trim().slice(0, 500),
+      x: clampCoord(n.x, 0),
+      y: clampCoord(n.y, 0),
+      ports
+    }
+  })
+
+  const validPorts = new Set(['top', 'right', 'bottom', 'left'])
+  const validStyles = new Set(['orthogonal', 'bezier', 'straight'])
+  const edges = (Array.isArray(canvas?.edges) ? canvas.edges : [])
+    .filter(e => e && e.source && e.target && e.source !== e.target && portSetByNode.has(e.source) && portSetByNode.has(e.target))
+    .slice(0, 400)
+    .map(e => {
+      const srcPorts = portSetByNode.get(e.source)
+      const dstPorts = portSetByNode.get(e.target)
+      return {
+        id: e.id || createTopologyId('edge'),
+        source: e.source,
+        source_port: validPorts.has(e.source_port) ? e.source_port : 'right',
+        source_interface_id: e.source_interface_id && srcPorts.has(e.source_interface_id) ? e.source_interface_id : '',
+        target: e.target,
+        target_port: validPorts.has(e.target_port) ? e.target_port : 'left',
+        target_interface_id: e.target_interface_id && dstPorts.has(e.target_interface_id) ? e.target_interface_id : '',
+        label: String(e.label || '').trim().slice(0, 48),
+        style: validStyles.has(e.style) ? e.style : 'orthogonal',
+        dashed: Boolean(e.dashed),
+        animated: Boolean(e.animated),
+        color: TOPOLOGY_COLOR_MAP[e.color] ? e.color : 'brand'
+      }
+    })
+
+  return {
+    id: canvas?.id || createTopologyId('canvas'),
+    name,
+    description,
+    updated_at: new Date().toISOString(),
+    viewport,
+    zones,
+    nodes,
+    edges
+  }
+}
+
 export function parseImportedCanvasJSON(rawText) {
   let parsed
   try {
@@ -558,14 +699,8 @@ export function parseImportedCanvasJSON(rawText) {
   if (!rawCanvas || typeof rawCanvas !== 'object' || !Array.isArray(rawCanvas.nodes)) {
     throw new Error('文件中缺少有效的拓扑画布数据')
   }
-  const cloned = duplicateCanvas({
-    name: String(rawCanvas.name || '导入的拓扑图').replace(/（副本）$/, ''),
-    description: String(rawCanvas.description || ''),
-    viewport: rawCanvas.viewport || { x: 0, y: 0, zoom: 1 },
-    zones: Array.isArray(rawCanvas.zones) ? rawCanvas.zones : [],
-    nodes: rawCanvas.nodes,
-    edges: Array.isArray(rawCanvas.edges) ? rawCanvas.edges : []
-  })
+  const sanitized = sanitizeCanvasForSave(rawCanvas, 0)
+  const cloned = duplicateCanvas(sanitized)
   cloned.name = String(rawCanvas.name || '导入的拓扑图').trim().slice(0, 64) || '导入的拓扑图'
   return cloned
 }
