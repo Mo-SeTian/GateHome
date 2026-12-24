@@ -1,0 +1,2545 @@
+<template>
+  <div class="topo-page animate-fade-in">
+    <!-- Top Workspace Toolbar -->
+    <header class="topo-toolbar">
+      <div class="topo-toolbar-left">
+        <div class="topo-canvas-tabs" role="tablist" aria-label="拓扑画布列表">
+          <button
+            v-for="item in canvases"
+            :key="item.id"
+            type="button"
+            role="tab"
+            class="topo-canvas-tab"
+            :class="{ active: item.id === activeCanvasId }"
+            :aria-selected="item.id === activeCanvasId"
+            @click="switchCanvas(item.id)"
+          >
+            <Share2 :size="13" class="topo-tab-icon" />
+            <span class="topo-tab-name">{{ item.name }}</span>
+            <span class="topo-tab-count mono">{{ item.nodes.length }}</span>
+          </button>
+          <button
+            type="button"
+            class="topo-add-canvas-btn"
+            title="新建拓扑画布"
+            aria-label="新建拓扑画布"
+            @click="openNewCanvasModal"
+          >
+            <Plus :size="14" />
+            <span>新建画布</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="topo-toolbar-right">
+        <span v-if="dirty" class="topo-dirty-pill" title="存在尚未保存的更改">
+          <span class="topo-dirty-dot" />
+          未保存
+        </span>
+
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="editMode ? 'btn-secondary' : 'btn-primary'"
+          @click="toggleEditMode"
+        >
+          <component :is="editMode ? Eye : Pencil" :size="14" />
+          <span>{{ editMode ? '切回浏览' : '编辑拓扑' }}</span>
+        </button>
+
+        <button
+          v-if="editMode || dirty"
+          type="button"
+          class="btn btn-primary btn-sm"
+          :disabled="saving || !dirty"
+          @click="saveDocument"
+        >
+          <Save :size="14" />
+          <span>{{ saving ? '保存中…' : '保存' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm btn-icon"
+          :title="inspectorOpen ? '收起属性面板' : '展开属性面板'"
+          :aria-pressed="inspectorOpen"
+          @click="inspectorOpen = !inspectorOpen"
+        >
+          <SlidersHorizontal :size="15" />
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Studio Body -->
+    <div class="topo-workspace" :class="{ 'is-editing': editMode }">
+      <!-- Left Equipment Palette (Edit Mode) -->
+      <aside v-if="editMode" class="topo-palette" :class="{ collapsed: paletteCollapsed }" aria-label="设备元件库">
+        <div class="topo-palette-head">
+          <span v-if="!paletteCollapsed">元件库</span>
+          <button
+            type="button"
+            class="topo-icon-btn"
+            :title="paletteCollapsed ? '展开元件库' : '折叠元件库'"
+            @click="paletteCollapsed = !paletteCollapsed"
+          >
+            <component :is="paletteCollapsed ? PanelLeftOpen : PanelLeftClose" :size="15" />
+          </button>
+        </div>
+
+        <div v-if="!paletteCollapsed" class="topo-palette-body">
+          <p class="topo-palette-tip">拖到画布任意位置，或点击直接添加</p>
+
+          <!-- Zone Item -->
+          <div class="topo-palette-group">
+            <div class="topo-palette-group-title">空间分组</div>
+            <button
+              type="button"
+              class="topo-palette-item topo-palette-zone"
+              draggable="true"
+              @dragstart="onPaletteDragStart($event, { kind: 'zone' })"
+              @click="addZoneAtCenter"
+            >
+              <SquareDashed :size="15" />
+              <span>区域分组框</span>
+            </button>
+          </div>
+
+          <div v-for="group in paletteGroups" :key="group.category" class="topo-palette-group">
+            <div class="topo-palette-group-title">{{ group.category }}</div>
+            <div class="topo-palette-grid">
+              <button
+                v-for="item in group.items"
+                :key="item.type"
+                type="button"
+                class="topo-palette-item"
+                draggable="true"
+                :style="{ '--item-color': getColorMeta(item.defaultColor).hex }"
+                @dragstart="onPaletteDragStart($event, { kind: 'node', type: item.type })"
+                @click="addNodeAtCenter(item.type)"
+              >
+                <span class="topo-palette-icon">
+                  <component :is="resolveNodeIcon(item.type)" :size="15" />
+                </span>
+                <span class="topo-palette-label">{{ item.label }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Interactive Canvas Stage -->
+      <section
+        ref="stageRef"
+        class="topo-stage"
+        :class="{
+          'is-panning': interaction?.kind === 'pan',
+          'is-connecting': interaction?.kind === 'connect',
+          'show-grid': showGrid
+        }"
+        :style="stageGridStyle"
+        tabindex="0"
+        aria-label="网络拓扑画布"
+        @pointerdown="onStagePointerDown"
+        @wheel.prevent="onStageWheel"
+        @dragover.prevent
+        @drop.prevent="onStageDrop"
+      >
+        <!-- Loading State -->
+        <div v-if="loading" class="topo-overlay-state">
+          <Loader2 :size="24" class="spin" />
+          <span>正在加载网络拓扑…</span>
+        </div>
+
+        <!-- Empty Canvas Quick-Start -->
+        <div v-else-if="activeCanvas && !activeCanvas.nodes.length && !activeCanvas.zones.length" class="topo-empty-state">
+          <div class="topo-empty-card">
+            <div class="topo-empty-icon">
+              <Share2 :size="26" />
+            </div>
+            <h3>{{ activeCanvas.name }}</h3>
+            <p>这张拓扑画布还是空的。你可以载入家庭网络示范模板快速起步，或者直接进入编辑模式自由拖放设备与连线。</p>
+            <div class="topo-empty-actions">
+              <button type="button" class="btn btn-primary" @click="applyHomeTemplateToCurrent">
+                <Sparkles :size="15" />
+                <span>载入家庭示范模板</span>
+              </button>
+              <button type="button" class="btn btn-secondary" @click="enterEditAndAddFirst">
+                <Pencil :size="15" />
+                <span>开始自由绘制</span>
+              </button>
+              <button type="button" class="btn btn-ghost" @click="triggerImportFile">
+                <Upload :size="15" />
+                <span>导入 JSON 方案</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Transformable World Layer -->
+        <div v-if="activeCanvas" class="topo-world" :style="worldTransformStyle">
+          <!-- 1. Zone Layer (Bottom) -->
+          <div
+            v-for="zone in activeCanvas.zones"
+            :key="zone.id"
+            class="topo-zone"
+            :class="{ selected: isSelected('zone', zone.id), editable: editMode }"
+            :style="zoneStyle(zone)"
+            @pointerdown.stop="onZonePointerDown($event, zone)"
+          >
+            <div class="topo-zone-header" @dblclick.stop="startInlineRename('zone', zone.id, zone.title)">
+              <input
+                v-if="inlineEdit?.kind === 'zone' && inlineEdit.id === zone.id"
+                ref="inlineInputRef"
+                v-model="inlineEdit.value"
+                type="text"
+                maxlength="64"
+                class="topo-inline-input"
+                @pointerdown.stop
+                @keydown.enter.prevent="commitInlineRename"
+                @keydown.esc.prevent="cancelInlineRename"
+                @blur="commitInlineRename"
+              />
+              <span v-else class="topo-zone-title">{{ zone.title }}</span>
+            </div>
+            <div
+              v-if="editMode"
+              class="topo-zone-resize"
+              title="拖拽调整区域大小"
+              @pointerdown.stop="onZoneResizePointerDown($event, zone)"
+            />
+          </div>
+
+          <!-- 2. SVG Edges & Guides Layer -->
+          <svg class="topo-svg-layer" aria-hidden="true">
+            <!-- Alignment Guides -->
+            <line
+              v-if="guides.x !== null"
+              :x1="guides.x"
+              y1="-20000"
+              :x2="guides.x"
+              y2="20000"
+              class="topo-guide-line"
+            />
+            <line
+              v-if="guides.y !== null"
+              x1="-20000"
+              :y1="guides.y"
+              x2="20000"
+              :y2="guides.y"
+              class="topo-guide-line"
+            />
+
+            <!-- Existing Edges -->
+            <g v-for="item in renderedEdges" :key="item.edge.id" class="topo-edge-group">
+              <path
+                :d="item.d"
+                class="topo-edge-hit"
+                @pointerdown.stop="selectEdge(item.edge.id)"
+              />
+              <path
+                :d="item.d"
+                class="topo-edge-path"
+                :class="{
+                  selected: isSelected('edge', item.edge.id),
+                  dashed: item.edge.dashed,
+                  animated: item.edge.animated
+                }"
+                :style="{ '--edge-color': item.colorHex }"
+              />
+            </g>
+
+            <!-- Draft Edge while Connecting -->
+            <path
+              v-if="draftEdgePath"
+              :d="draftEdgePath"
+              class="topo-edge-draft"
+            />
+          </svg>
+
+          <!-- 2b. Edge Labels Layer (HTML pills over SVG for crisp typography & click) -->
+          <button
+            v-for="item in renderedEdges.filter(e => e.edge.label)"
+            :key="'lbl-' + item.edge.id"
+            type="button"
+            class="topo-edge-label mono"
+            :class="{ selected: isSelected('edge', item.edge.id) }"
+            :style="{
+              left: item.labelX + 'px',
+              top: item.labelY + 'px',
+              '--edge-color': item.colorHex
+            }"
+            @pointerdown.stop="selectEdge(item.edge.id)"
+          >
+            {{ item.edge.label }}
+          </button>
+
+          <!-- 3. Equipment Nodes Layer -->
+          <div
+            v-for="node in activeCanvas.nodes"
+            :key="node.id"
+            class="topo-node"
+            :class="[
+              node.size === 'compact' ? 'is-compact' : 'is-normal',
+              {
+                selected: isSelected('node', node.id),
+                editable: editMode,
+                'connect-target': hoverTargetNodeId === node.id
+              }
+            ]"
+            :style="nodeStyle(node)"
+            @pointerdown.stop="onNodePointerDown($event, node)"
+            @pointerenter="onNodePointerEnter(node.id)"
+            @pointerleave="onNodePointerLeave(node.id)"
+            @dblclick.stop="editMode && startInlineRename('node', node.id, node.name)"
+          >
+            <div class="topo-node-accent" />
+            <div class="topo-node-icon">
+              <img v-if="node.icon" :src="node.icon" alt="" width="24" height="24" draggable="false" />
+              <component :is="resolveNodeIcon(node.type)" v-else :size="node.size === 'compact' ? 18 : 20" />
+            </div>
+            <div class="topo-node-content">
+              <input
+                v-if="inlineEdit?.kind === 'node' && inlineEdit.id === node.id"
+                ref="inlineInputRef"
+                v-model="inlineEdit.value"
+                type="text"
+                maxlength="64"
+                class="topo-inline-input"
+                @pointerdown.stop
+                @keydown.enter.prevent="commitInlineRename"
+                @keydown.esc.prevent="cancelInlineRename"
+                @blur="commitInlineRename"
+              />
+              <div v-else class="topo-node-name" :title="node.name">{{ node.name }}</div>
+              <div v-if="node.subtitle && node.size !== 'compact'" class="topo-node-sub" :title="node.subtitle">
+                {{ node.subtitle }}
+              </div>
+              <div v-if="node.ip" class="topo-node-ip mono" :title="node.ip">{{ node.ip }}</div>
+            </div>
+
+            <!-- 4 Directional Connection Ports (Edit Mode) -->
+            <template v-if="editMode">
+              <button
+                v-for="port in PORTS"
+                :key="port"
+                type="button"
+                class="topo-port"
+                :class="[`port-${port}`, { 'is-active': hoverTargetPort?.nodeId === node.id && hoverTargetPort?.port === port }]"
+                :aria-label="`从${node.name}的${PORT_LABELS[port]}侧拉出连线`"
+                title="拖出连线到其他设备"
+                @pointerdown.stop="onPortPointerDown($event, node, port)"
+                @pointerenter="onPortPointerEnter(node.id, port)"
+                @pointerleave="onPortPointerLeave(node.id, port)"
+              />
+            </template>
+          </div>
+        </div>
+
+        <!-- Floating Bottom Controls Bar -->
+        <div class="topo-floating-bar" @pointerdown.stop>
+          <template v-if="editMode">
+            <button type="button" class="topo-bar-btn" title="撤销 (Ctrl/Cmd+Z)" :disabled="!canUndo" @click="undo">
+              <Undo2 :size="15" />
+            </button>
+            <button type="button" class="topo-bar-btn" title="重做 (Ctrl/Cmd+Shift+Z)" :disabled="!canRedo" @click="redo">
+              <Redo2 :size="15" />
+            </button>
+            <span class="topo-bar-sep" />
+            <button
+              type="button"
+              class="topo-bar-btn"
+              :class="{ active: snapToGrid }"
+              title="切换网格吸附 (20px)"
+              @click="snapToGrid = !snapToGrid"
+            >
+              <Magnet :size="15" />
+            </button>
+            <button
+              type="button"
+              class="topo-bar-btn"
+              :class="{ active: showGrid }"
+              title="显示/隐藏点阵网格"
+              @click="showGrid = !showGrid"
+            >
+              <Grid3x3 :size="15" />
+            </button>
+            <span class="topo-bar-sep" />
+          </template>
+
+          <button type="button" class="topo-bar-btn" title="缩小" @click="zoomBy(-0.15)">
+            <ZoomOut :size="15" />
+          </button>
+          <button type="button" class="topo-zoom-readout mono" title="重置缩放到 100%" @click="resetZoom">
+            {{ Math.round(viewport.zoom * 100) }}%
+          </button>
+          <button type="button" class="topo-bar-btn" title="放大" @click="zoomBy(0.15)">
+            <ZoomIn :size="15" />
+          </button>
+          <button type="button" class="topo-bar-btn" title="自适应居中查看全部" @click="fitToScreen">
+            <Maximize2 :size="15" />
+          </button>
+        </div>
+
+        <!-- Subtle Contextual Hint Pill in Edit Mode -->
+        <div v-if="editMode && activeCanvas?.nodes.length" class="topo-edit-hint">
+          <span>双击改名 · 悬停节点圆点拖出连线 · 滚轮缩放 · Ctrl+S 保存</span>
+        </div>
+      </section>
+
+      <!-- Right Inspector / Details Drawer -->
+      <TopologyInspector
+        v-if="inspectorOpen && activeCanvas"
+        :canvas="activeCanvas"
+        :canvas-count="canvases.length"
+        :selection="selection"
+        :edit-mode="editMode"
+        @close="inspectorOpen = false"
+        @update-node="updateSelectedNode"
+        @update-edge="updateSelectedEdge"
+        @update-zone="updateSelectedZone"
+        @update-canvas="updateActiveCanvasMeta"
+        @commit-history="pushHistory()"
+        @pick-icon="iconPickerOpen = true"
+        @duplicate-node="duplicateSelectedNode"
+        @reverse-edge="reverseSelectedEdge"
+        @delete-selected="deleteSelected"
+        @focus-node="focusNodeById"
+        @duplicate-canvas="duplicateActiveCanvas"
+        @export-canvas="exportActiveCanvas"
+        @import-canvas="triggerImportFile"
+        @delete-canvas="deleteActiveCanvas"
+      />
+    </div>
+
+    <!-- Hidden JSON File Input for Import -->
+    <input
+      ref="importInputRef"
+      type="file"
+      accept="application/json,.json"
+      class="sr-only"
+      @change="onImportFileSelected"
+    />
+
+    <!-- Reuse Built-in Icon Library Picker -->
+    <IconPickerModal
+      v-if="iconPickerOpen && selectedNodeForPicker"
+      :model-value="selectedNodeForPicker.icon || ''"
+      @select="onIconPicked"
+      @close="iconPickerOpen = false"
+    />
+
+    <!-- New Canvas Dialog -->
+    <Teleport to="body">
+      <dialog ref="newCanvasDialogRef" class="topo-modal" aria-labelledby="topo-new-canvas-title" @click.self="closeNewCanvasModal">
+        <form class="topo-modal-card" @submit.prevent="createCanvasFromModal">
+          <header class="topo-modal-head">
+            <h3 id="topo-new-canvas-title">新建网络拓扑画布</h3>
+            <button type="button" class="topo-icon-btn" aria-label="关闭弹窗" @click="closeNewCanvasModal">
+              <X :size="16" />
+            </button>
+          </header>
+          <div class="topo-modal-body">
+            <div class="topo-field">
+              <label for="new-canvas-name">画布名称</label>
+              <input
+                id="new-canvas-name"
+                ref="newCanvasNameInputRef"
+                v-model="newCanvasForm.name"
+                type="text"
+                maxlength="64"
+                required
+                placeholder="例如：我家网络 / 朋友家三室方案"
+              />
+            </div>
+            <div class="topo-field">
+              <label for="new-canvas-desc">方案备注（可选）</label>
+              <input
+                id="new-canvas-desc"
+                v-model="newCanvasForm.description"
+                type="text"
+                maxlength="200"
+                placeholder="例如：弱电箱光猫桥接 + 书房 2.5G 交换机"
+              />
+            </div>
+            <div class="topo-field">
+              <label>初始内容</label>
+              <div class="topo-template-choices">
+                <label class="topo-choice-card" :class="{ active: newCanvasForm.template === 'empty' }">
+                  <input v-model="newCanvasForm.template" type="radio" value="empty" />
+                  <strong>空白画布</strong>
+                  <span>从零开始自由拖放设备</span>
+                </label>
+                <label class="topo-choice-card" :class="{ active: newCanvasForm.template === 'home' }">
+                  <input v-model="newCanvasForm.template" type="radio" value="home" />
+                  <strong>家庭示范模板</strong>
+                  <span>预置宽带→光猫→主路由→交换机→NAS</span>
+                </label>
+              </div>
+            </div>
+          </div>
+          <footer class="topo-modal-foot">
+            <button type="button" class="btn btn-secondary" @click="closeNewCanvasModal">取消</button>
+            <button type="submit" class="btn btn-primary">创建画布</button>
+          </footer>
+        </form>
+      </dialog>
+    </Teleport>
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import {
+  Box,
+  Cloud,
+  Cpu,
+  Eye,
+  GitFork,
+  Globe,
+  Grid3x3,
+  HardDrive,
+  Layers,
+  Loader2,
+  Magnet,
+  Maximize2,
+  Monitor,
+  Network,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Plus,
+  Radio,
+  Redo2,
+  Router,
+  Save,
+  Server,
+  Share2,
+  Shield,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+  SquareDashed,
+  Undo2,
+  Upload,
+  Wifi,
+  X,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-vue-next'
+import { adminApi } from '@/api/admin'
+import {
+  GRID_SIZE,
+  TOPOLOGY_NODE_TYPE_MAP,
+  TOPOLOGY_NODE_TYPES,
+  cloneCanvasData,
+  computeEdgePath,
+  computeFitViewport,
+  computePointsEdgePath,
+  createEmptyCanvas,
+  createHomeTemplateCanvas,
+  createTopologyId,
+  duplicateCanvas,
+  exportCanvasToJSON,
+  getColorMeta,
+  getNodeDimensions,
+  getPortPosition,
+  inferOppositePort,
+  parseImportedCanvasJSON,
+  snapValue
+} from '@/api/topology'
+import IconPickerModal from '@/components/IconPickerModal.vue'
+import TopologyInspector from '@/components/TopologyInspector.vue'
+import { useToast } from '@/composables/useToast'
+
+const toast = useToast()
+
+const PORTS = ['top', 'right', 'bottom', 'left']
+const PORT_LABELS = { top: '顶', right: '右', bottom: '底', left: '左' }
+
+const ICON_COMPONENTS = {
+  Globe,
+  Radio,
+  Router,
+  GitFork,
+  Network,
+  Wifi,
+  Shield,
+  HardDrive,
+  Cpu,
+  Server,
+  Box,
+  Cloud,
+  Monitor,
+  Smartphone,
+  Layers
+}
+
+const paletteGroups = computed(() => {
+  const map = new Map()
+  for (const item of TOPOLOGY_NODE_TYPES) {
+    if (!map.has(item.category)) map.set(item.category, [])
+    map.get(item.category).push(item)
+  }
+  return Array.from(map.entries()).map(([category, items]) => ({ category, items }))
+})
+
+const loading = ref(true)
+const saving = ref(false)
+const dirty = ref(false)
+const editMode = ref(false)
+const showGrid = ref(true)
+const snapToGrid = ref(true)
+const paletteCollapsed = ref(false)
+const inspectorOpen = ref(true)
+const iconPickerOpen = ref(false)
+
+const canvases = ref([])
+const activeCanvasId = ref('')
+const selection = ref(null) // { kind: 'node' | 'edge' | 'zone', id }
+const inlineEdit = ref(null) // { kind: 'node' | 'zone', id, value }
+const inlineInputRef = ref(null)
+
+const stageRef = ref(null)
+const importInputRef = ref(null)
+const newCanvasDialogRef = ref(null)
+const newCanvasNameInputRef = ref(null)
+
+const newCanvasForm = ref({
+  name: '',
+  description: '',
+  template: 'empty'
+})
+
+// History stacks per session (snapshots of active canvas)
+const undoStack = ref([])
+const redoStack = ref([])
+const MAX_HISTORY = 50
+
+// Pointer interaction state
+const interaction = ref(null)
+const hoverTargetNodeId = ref(null)
+const hoverTargetPort = ref(null)
+const guides = ref({ x: null, y: null })
+
+const activeCanvas = computed(() => canvases.value.find(c => c.id === activeCanvasId.value) || canvases.value[0] || null)
+
+const viewport = computed(() => activeCanvas.value?.viewport || { x: 0, y: 0, zoom: 1 })
+
+const selectedNodeForPicker = computed(() => {
+  if (selection.value?.kind !== 'node' || !activeCanvas.value) return null
+  return activeCanvas.value.nodes.find(n => n.id === selection.value.id) || null
+})
+
+const canUndo = computed(() => undoStack.value.length > 1)
+const canRedo = computed(() => redoStack.value.length > 0)
+
+const stageGridStyle = computed(() => {
+  const step = GRID_SIZE * viewport.value.zoom
+  return {
+    '--grid-size': `${Math.max(10, step)}px`,
+    '--grid-ox': `${viewport.value.x}px`,
+    '--grid-oy': `${viewport.value.y}px`
+  }
+})
+
+const worldTransformStyle = computed(() => ({
+  transform: `translate3d(${viewport.value.x}px, ${viewport.value.y}px, 0) scale(${viewport.value.zoom})`
+}))
+
+const renderedEdges = computed(() => {
+  if (!activeCanvas.value) return []
+  const nodeMap = new Map(activeCanvas.value.nodes.map(n => [n.id, n]))
+  const list = []
+  for (const edge of activeCanvas.value.edges) {
+    const src = nodeMap.get(edge.source)
+    const dst = nodeMap.get(edge.target)
+    if (!src || !dst) continue
+    const geom = computeEdgePath(src, edge.source_port, dst, edge.target_port, edge.style || 'orthogonal')
+    list.push({
+      edge,
+      d: geom.d,
+      labelX: geom.labelX,
+      labelY: geom.labelY,
+      colorHex: getColorMeta(edge.color).hex
+    })
+  }
+  return list
+})
+
+const draftEdgePath = computed(() => {
+  if (interaction.value?.kind !== 'connect') return ''
+  const { start, sourcePort, current, targetPort } = interaction.value
+  return computePointsEdgePath(
+    start,
+    sourcePort,
+    current,
+    targetPort || inferOppositePort(sourcePort),
+    'orthogonal'
+  ).d
+})
+
+function resolveNodeIcon(type) {
+  const meta = TOPOLOGY_NODE_TYPE_MAP[type] || TOPOLOGY_NODE_TYPE_MAP.custom
+  return ICON_COMPONENTS[meta.iconName] || Layers
+}
+
+function isSelected(kind, id) {
+  return selection.value?.kind === kind && selection.value?.id === id
+}
+
+function nodeStyle(node) {
+  const { width, height } = getNodeDimensions(node)
+  const color = getColorMeta(node.color)
+  return {
+    left: `${node.x}px`,
+    top: `${node.y}px`,
+    width: `${width}px`,
+    minHeight: `${height}px`,
+    '--node-color': color.hex,
+    '--node-soft': color.soft,
+    '--node-border': color.border
+  }
+}
+
+function zoneStyle(zone) {
+  const color = getColorMeta(zone.color)
+  return {
+    left: `${zone.x}px`,
+    top: `${zone.y}px`,
+    width: `${zone.width}px`,
+    height: `${zone.height}px`,
+    '--zone-color': color.hex,
+    '--zone-soft': color.soft,
+    '--zone-border': color.border
+  }
+}
+
+function resetHistoryForActiveCanvas() {
+  if (!activeCanvas.value) {
+    undoStack.value = []
+    redoStack.value = []
+    return
+  }
+  undoStack.value = [cloneCanvasData(activeCanvas.value)]
+  redoStack.value = []
+}
+
+function pushHistory(markDirty = true) {
+  if (!activeCanvas.value) return
+  if (markDirty) dirty.value = true
+  const snap = cloneCanvasData(activeCanvas.value)
+  const last = undoStack.value[undoStack.value.length - 1]
+  if (last && JSON.stringify(last) === JSON.stringify(snap)) return
+  undoStack.value.push(snap)
+  if (undoStack.value.length > MAX_HISTORY) undoStack.value.shift()
+  redoStack.value = []
+}
+
+function applyCanvasSnapshot(snapshot) {
+  const idx = canvases.value.findIndex(c => c.id === activeCanvasId.value)
+  if (idx === -1) return
+  canvases.value[idx] = cloneCanvasData(snapshot)
+  dirty.value = true
+  if (selection.value) {
+    const c = canvases.value[idx]
+    const exists =
+      (selection.value.kind === 'node' && c.nodes.some(n => n.id === selection.value.id)) ||
+      (selection.value.kind === 'edge' && c.edges.some(e => e.id === selection.value.id)) ||
+      (selection.value.kind === 'zone' && c.zones.some(z => z.id === selection.value.id))
+    if (!exists) selection.value = null
+  }
+}
+
+function undo() {
+  if (!canUndo.value) return
+  const current = undoStack.value.pop()
+  redoStack.value.push(current)
+  applyCanvasSnapshot(undoStack.value[undoStack.value.length - 1])
+}
+
+function redo() {
+  if (!canRedo.value) return
+  const next = redoStack.value.pop()
+  undoStack.value.push(cloneCanvasData(next))
+  applyCanvasSnapshot(next)
+}
+
+function screenToWorld(clientX, clientY) {
+  const rect = stageRef.value?.getBoundingClientRect()
+  if (!rect) return { x: 0, y: 0 }
+  return {
+    x: (clientX - rect.left - viewport.value.x) / viewport.value.zoom,
+    y: (clientY - rect.top - viewport.value.y) / viewport.value.zoom
+  }
+}
+
+function getStageCenterWorld() {
+  const rect = stageRef.value?.getBoundingClientRect()
+  if (!rect) return { x: 240, y: 180 }
+  return {
+    x: (rect.width / 2 - viewport.value.x) / viewport.value.zoom,
+    y: (rect.height / 2 - viewport.value.y) / viewport.value.zoom
+  }
+}
+
+async function loadDocument() {
+  loading.value = true
+  try {
+    const data = await adminApi.topology()
+    const list = Array.isArray(data?.canvases) && data.canvases.length
+      ? data.canvases
+      : [createEmptyCanvas('家庭网络拓扑', '记录家庭网络结构与设备连接关系')]
+    canvases.value = list
+    activeCanvasId.value = list.some(c => c.id === data?.active_canvas_id) ? data.active_canvas_id : list[0].id
+    dirty.value = false
+    selection.value = null
+    resetHistoryForActiveCanvas()
+    await nextTick()
+    if (activeCanvas.value && (activeCanvas.value.nodes.length || activeCanvas.value.zones.length)) {
+      if (activeCanvas.value.viewport.x === 0 && activeCanvas.value.viewport.y === 0) {
+        fitToScreen()
+      }
+    }
+  } catch (err) {
+    toast.error(err.message || '加载网络拓扑失败')
+    canvases.value = [createEmptyCanvas('家庭网络拓扑')]
+    activeCanvasId.value = canvases.value[0].id
+    resetHistoryForActiveCanvas()
+  } finally {
+    loading.value = false
+  }
+}
+
+async function saveDocument() {
+  if (saving.value || !canvases.value.length) return
+  saving.value = true
+  try {
+    const payload = {
+      version: 1,
+      active_canvas_id: activeCanvasId.value,
+      canvases: canvases.value.map(c => ({
+        ...c,
+        updated_at: new Date().toISOString()
+      }))
+    }
+    const saved = await adminApi.saveTopology(payload)
+    if (Array.isArray(saved?.canvases) && saved.canvases.length) {
+      canvases.value = saved.canvases
+      activeCanvasId.value = saved.active_canvas_id || saved.canvases[0].id
+    }
+    dirty.value = false
+    toast.success('网络拓扑已保存')
+  } catch (err) {
+    toast.error(err.message || '保存网络拓扑失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function switchCanvas(id) {
+  if (id === activeCanvasId.value) return
+  cancelInlineRename()
+  activeCanvasId.value = id
+  selection.value = null
+  resetHistoryForActiveCanvas()
+}
+
+function toggleEditMode() {
+  editMode.value = !editMode.value
+  if (editMode.value) {
+    inspectorOpen.value = true
+  } else {
+    cancelInlineRename()
+    interaction.value = null
+  }
+}
+
+function enterEditAndAddFirst() {
+  editMode.value = true
+  inspectorOpen.value = true
+  paletteCollapsed.value = false
+  addNodeAtCenter('router')
+}
+
+function applyHomeTemplateToCurrent() {
+  if (!activeCanvas.value) return
+  const tpl = createHomeTemplateCanvas(activeCanvas.value.name)
+  activeCanvas.value.zones = tpl.zones
+  activeCanvas.value.nodes = tpl.nodes
+  activeCanvas.value.edges = tpl.edges
+  if (!activeCanvas.value.description) {
+    activeCanvas.value.description = tpl.description
+  }
+  pushHistory(true)
+  nextTick(() => fitToScreen())
+  toast.success('已载入家庭网络示范拓扑，点击「编辑拓扑」可自由修改')
+}
+
+function addNodeAt(type, worldX, worldY) {
+  if (!activeCanvas.value) return
+  const meta = TOPOLOGY_NODE_TYPE_MAP[type] || TOPOLOGY_NODE_TYPE_MAP.custom
+  const dims = getNodeDimensions({ size: 'normal' })
+  const node = {
+    id: createTopologyId('node'),
+    type: meta.type,
+    name: meta.defaultName,
+    subtitle: meta.defaultSubtitle,
+    ip: '',
+    icon: '',
+    color: meta.defaultColor,
+    size: 'normal',
+    url: '',
+    notes: '',
+    x: snapValue(worldX - dims.width / 2, snapToGrid.value),
+    y: snapValue(worldY - dims.height / 2, snapToGrid.value)
+  }
+  activeCanvas.value.nodes.push(node)
+  selection.value = { kind: 'node', id: node.id }
+  inspectorOpen.value = true
+  pushHistory(true)
+}
+
+function addNodeAtCenter(type) {
+  const center = getStageCenterWorld()
+  const jitter = ((activeCanvas.value?.nodes.length || 0) % 5) * 24 - 48
+  addNodeAt(type, center.x + jitter, center.y + jitter)
+}
+
+function addZoneAt(worldX, worldY) {
+  if (!activeCanvas.value) return
+  const width = 420
+  const height = 240
+  const zone = {
+    id: createTopologyId('zone'),
+    title: '新区域分组',
+    x: snapValue(worldX - width / 2, snapToGrid.value),
+    y: snapValue(worldY - height / 2, snapToGrid.value),
+    width,
+    height,
+    color: 'brand'
+  }
+  activeCanvas.value.zones.push(zone)
+  selection.value = { kind: 'zone', id: zone.id }
+  inspectorOpen.value = true
+  pushHistory(true)
+}
+
+function addZoneAtCenter() {
+  const center = getStageCenterWorld()
+  addZoneAt(center.x, center.y)
+}
+
+function onPaletteDragStart(event, payload) {
+  if (!event.dataTransfer) return
+  event.dataTransfer.setData('application/x-gatehome-topology', JSON.stringify(payload))
+  event.dataTransfer.effectAllowed = 'copy'
+}
+
+function onStageDrop(event) {
+  if (!editMode.value) return
+  const raw = event.dataTransfer?.getData('application/x-gatehome-topology')
+  if (!raw) return
+  try {
+    const payload = JSON.parse(raw)
+    const pt = screenToWorld(event.clientX, event.clientY)
+    if (payload.kind === 'zone') addZoneAt(pt.x, pt.y)
+    else if (payload.kind === 'node') addNodeAt(payload.type, pt.x, pt.y)
+  } catch {
+    // Ignore malformed drops
+  }
+}
+
+// ==================== Pointer Interactions ====================
+
+function onStagePointerDown(event) {
+  if (event.button !== 0 && event.button !== 1) return
+  stageRef.value?.focus({ preventScroll: true })
+  cancelInlineRename()
+  if (event.button === 0) {
+    selection.value = null
+  }
+  interaction.value = {
+    kind: 'pan',
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    originX: viewport.value.x,
+    originY: viewport.value.y
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function onNodePointerDown(event, node) {
+  if (event.button !== 0) return
+  if (inlineEdit.value?.kind === 'node' && inlineEdit.value.id === node.id) return
+  cancelInlineRename()
+  selection.value = { kind: 'node', id: node.id }
+  if (!editMode.value) {
+    inspectorOpen.value = true
+    return
+  }
+  interaction.value = {
+    kind: 'drag-node',
+    nodeId: node.id,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    originX: node.x,
+    originY: node.y,
+    moved: false
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function onZonePointerDown(event, zone) {
+  if (event.button !== 0) return
+  if (inlineEdit.value?.kind === 'zone' && inlineEdit.value.id === zone.id) return
+  cancelInlineRename()
+  selection.value = { kind: 'zone', id: zone.id }
+  if (!editMode.value) {
+    inspectorOpen.value = true
+    return
+  }
+  // Dragging from header moves contained nodes along with the zone
+  const fromHeader = Boolean(event.target.closest?.('.topo-zone-header'))
+  const containedNodes = []
+  if (fromHeader && activeCanvas.value) {
+    for (const n of activeCanvas.value.nodes) {
+      const dims = getNodeDimensions(n)
+      const cx = n.x + dims.width / 2
+      const cy = n.y + dims.height / 2
+      if (cx >= zone.x && cx <= zone.x + zone.width && cy >= zone.y && cy <= zone.y + zone.height) {
+        containedNodes.push({ id: n.id, originX: n.x, originY: n.y })
+      }
+    }
+  }
+  interaction.value = {
+    kind: 'drag-zone',
+    zoneId: zone.id,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    originX: zone.x,
+    originY: zone.y,
+    containedNodes,
+    moved: false
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function onZoneResizePointerDown(event, zone) {
+  if (!editMode.value || event.button !== 0) return
+  selection.value = { kind: 'zone', id: zone.id }
+  interaction.value = {
+    kind: 'resize-zone',
+    zoneId: zone.id,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    originW: zone.width,
+    originH: zone.height,
+    moved: false
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function onPortPointerDown(event, node, port) {
+  if (!editMode.value || event.button !== 0) return
+  const start = getPortPosition(node, port)
+  interaction.value = {
+    kind: 'connect',
+    sourceNodeId: node.id,
+    sourcePort: port,
+    start,
+    current: { ...start },
+    targetPort: null
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function onNodePointerEnter(nodeId) {
+  if (interaction.value?.kind === 'connect' && interaction.value.sourceNodeId !== nodeId) {
+    hoverTargetNodeId.value = nodeId
+  }
+}
+
+function onNodePointerLeave(nodeId) {
+  if (hoverTargetNodeId.value === nodeId) {
+    hoverTargetNodeId.value = null
+  }
+}
+
+function onPortPointerEnter(nodeId, port) {
+  if (interaction.value?.kind === 'connect' && interaction.value.sourceNodeId !== nodeId) {
+    hoverTargetPort.value = { nodeId, port }
+    interaction.value.targetPort = port
+  }
+}
+
+function onPortPointerLeave(nodeId, port) {
+  if (hoverTargetPort.value?.nodeId === nodeId && hoverTargetPort.value?.port === port) {
+    hoverTargetPort.value = null
+    if (interaction.value?.kind === 'connect') {
+      interaction.value.targetPort = null
+    }
+  }
+}
+
+function findClosestPort(node, point) {
+  let best = 'left'
+  let minDist = Infinity
+  for (const port of PORTS) {
+    const pos = getPortPosition(node, port)
+    const dist = Math.hypot(pos.x - point.x, pos.y - point.y)
+    if (dist < minDist) {
+      minDist = dist
+      best = port
+    }
+  }
+  return best
+}
+
+function applyAlignmentSnap(node, rawX, rawY) {
+  guides.value = { x: null, y: null }
+  if (!activeCanvas.value) return { x: rawX, y: rawY }
+  const threshold = 7
+  const dims = getNodeDimensions(node)
+  const cx = rawX + dims.width / 2
+  const cy = rawY + dims.height / 2
+  let finalX = rawX
+  let finalY = rawY
+
+  for (const other of activeCanvas.value.nodes) {
+    if (other.id === node.id) continue
+    const od = getNodeDimensions(other)
+    const ocx = other.x + od.width / 2
+    const ocy = other.y + od.height / 2
+    if (guides.value.x === null && Math.abs(cx - ocx) <= threshold) {
+      finalX = ocx - dims.width / 2
+      guides.value.x = ocx
+    }
+    if (guides.value.y === null && Math.abs(cy - ocy) <= threshold) {
+      finalY = ocy - dims.height / 2
+      guides.value.y = ocy
+    }
+  }
+  return { x: finalX, y: finalY }
+}
+
+function onWindowPointerMove(event) {
+  const state = interaction.value
+  if (!state || !activeCanvas.value) return
+
+  if (state.kind === 'pan') {
+    activeCanvas.value.viewport.x = Math.round((state.originX + event.clientX - state.startClientX) * 10) / 10
+    activeCanvas.value.viewport.y = Math.round((state.originY + event.clientY - state.startClientY) * 10) / 10
+    return
+  }
+
+  const dx = (event.clientX - state.startClientX) / viewport.value.zoom
+  const dy = (event.clientY - state.startClientY) / viewport.value.zoom
+
+  if (state.kind === 'drag-node') {
+    const node = activeCanvas.value.nodes.find(n => n.id === state.nodeId)
+    if (!node) return
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
+    const rawX = snapValue(state.originX + dx, snapToGrid.value)
+    const rawY = snapValue(state.originY + dy, snapToGrid.value)
+    const aligned = applyAlignmentSnap(node, rawX, rawY)
+    node.x = aligned.x
+    node.y = aligned.y
+    return
+  }
+
+  if (state.kind === 'drag-zone') {
+    const zone = activeCanvas.value.zones.find(z => z.id === state.zoneId)
+    if (!zone) return
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
+    const nextX = snapValue(state.originX + dx, snapToGrid.value)
+    const nextY = snapValue(state.originY + dy, snapToGrid.value)
+    const deltaX = nextX - state.originX
+    const deltaY = nextY - state.originY
+    zone.x = nextX
+    zone.y = nextY
+    for (const item of state.containedNodes) {
+      const n = activeCanvas.value.nodes.find(node => node.id === item.id)
+      if (n) {
+        n.x = Math.round((item.originX + deltaX) * 10) / 10
+        n.y = Math.round((item.originY + deltaY) * 10) / 10
+      }
+    }
+    return
+  }
+
+  if (state.kind === 'resize-zone') {
+    const zone = activeCanvas.value.zones.find(z => z.id === state.zoneId)
+    if (!zone) return
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
+    zone.width = Math.max(160, snapValue(state.originW + dx, snapToGrid.value))
+    zone.height = Math.max(110, snapValue(state.originH + dy, snapToGrid.value))
+    return
+  }
+
+  if (state.kind === 'connect') {
+    if (hoverTargetPort.value) {
+      const targetNode = activeCanvas.value.nodes.find(n => n.id === hoverTargetPort.value.nodeId)
+      if (targetNode) {
+        state.current = getPortPosition(targetNode, hoverTargetPort.value.port)
+        return
+      }
+    }
+    state.current = screenToWorld(event.clientX, event.clientY)
+  }
+}
+
+function onWindowPointerUp() {
+  const state = interaction.value
+  window.removeEventListener('pointermove', onWindowPointerMove)
+  window.removeEventListener('pointerup', onWindowPointerUp)
+  guides.value = { x: null, y: null }
+
+  if (!state || !activeCanvas.value) {
+    interaction.value = null
+    return
+  }
+
+  if ((state.kind === 'drag-node' || state.kind === 'drag-zone' || state.kind === 'resize-zone') && state.moved) {
+    pushHistory(true)
+  } else if (state.kind === 'connect') {
+    const targetId = hoverTargetPort.value?.nodeId || hoverTargetNodeId.value
+    if (targetId && targetId !== state.sourceNodeId) {
+      const targetNode = activeCanvas.value.nodes.find(n => n.id === targetId)
+      if (targetNode) {
+        const targetPort = hoverTargetPort.value?.port || findClosestPort(targetNode, state.current)
+        const srcNode = activeCanvas.value.nodes.find(n => n.id === state.sourceNodeId)
+        const edge = {
+          id: createTopologyId('edge'),
+          source: state.sourceNodeId,
+          source_port: state.sourcePort,
+          target: targetId,
+          target_port: targetPort,
+          label: '',
+          style: 'orthogonal',
+          dashed: false,
+          animated: false,
+          color: srcNode?.color || 'brand'
+        }
+        activeCanvas.value.edges.push(edge)
+        selection.value = { kind: 'edge', id: edge.id }
+        inspectorOpen.value = true
+        pushHistory(true)
+      }
+    }
+  }
+
+  hoverTargetNodeId.value = null
+  hoverTargetPort.value = null
+  interaction.value = null
+}
+
+function onStageWheel(event) {
+  if (!activeCanvas.value || !stageRef.value) return
+  const rect = stageRef.value.getBoundingClientRect()
+  const mouseX = event.clientX - rect.left
+  const mouseY = event.clientY - rect.top
+  const oldZoom = viewport.value.zoom
+  const factor = event.deltaY < 0 ? 1.1 : 0.91
+  const nextZoom = Math.max(0.25, Math.min(2.5, Math.round(oldZoom * factor * 100) / 100))
+  if (nextZoom === oldZoom) return
+  const worldX = (mouseX - viewport.value.x) / oldZoom
+  const worldY = (mouseY - viewport.value.y) / oldZoom
+  activeCanvas.value.viewport.zoom = nextZoom
+  activeCanvas.value.viewport.x = Math.round((mouseX - worldX * nextZoom) * 10) / 10
+  activeCanvas.value.viewport.y = Math.round((mouseY - worldY * nextZoom) * 10) / 10
+}
+
+function zoomBy(delta) {
+  if (!activeCanvas.value || !stageRef.value) return
+  const rect = stageRef.value.getBoundingClientRect()
+  const cx = rect.width / 2
+  const cy = rect.height / 2
+  const oldZoom = viewport.value.zoom
+  const nextZoom = Math.max(0.25, Math.min(2.5, Math.round((oldZoom + delta) * 100) / 100))
+  const worldX = (cx - viewport.value.x) / oldZoom
+  const worldY = (cy - viewport.value.y) / oldZoom
+  activeCanvas.value.viewport.zoom = nextZoom
+  activeCanvas.value.viewport.x = Math.round((cx - worldX * nextZoom) * 10) / 10
+  activeCanvas.value.viewport.y = Math.round((cy - worldY * nextZoom) * 10) / 10
+}
+
+function resetZoom() {
+  if (!activeCanvas.value) return
+  activeCanvas.value.viewport.zoom = 1
+}
+
+function fitToScreen() {
+  if (!activeCanvas.value || !stageRef.value) return
+  const rect = stageRef.value.getBoundingClientRect()
+  activeCanvas.value.viewport = computeFitViewport(activeCanvas.value, rect.width, rect.height)
+}
+
+function selectEdge(id) {
+  cancelInlineRename()
+  selection.value = { kind: 'edge', id }
+  inspectorOpen.value = true
+}
+
+function focusNodeById(nodeId) {
+  if (!activeCanvas.value || !stageRef.value) return
+  const node = activeCanvas.value.nodes.find(n => n.id === nodeId)
+  if (!node) return
+  selection.value = { kind: 'node', id: node.id }
+  const rect = stageRef.value.getBoundingClientRect()
+  const dims = getNodeDimensions(node)
+  const cx = node.x + dims.width / 2
+  const cy = node.y + dims.height / 2
+  activeCanvas.value.viewport.x = Math.round((rect.width / 2 - cx * viewport.value.zoom) * 10) / 10
+  activeCanvas.value.viewport.y = Math.round((rect.height / 2 - cy * viewport.value.zoom) * 10) / 10
+}
+
+// ==================== Inline Rename ====================
+
+async function startInlineRename(kind, id, currentValue) {
+  if (!editMode.value) return
+  inlineEdit.value = { kind, id, value: currentValue || '' }
+  await nextTick()
+  const el = Array.isArray(inlineInputRef.value) ? inlineInputRef.value[0] : inlineInputRef.value
+  el?.focus()
+  el?.select()
+}
+
+function commitInlineRename() {
+  if (!inlineEdit.value || !activeCanvas.value) return
+  const { kind, id, value } = inlineEdit.value
+  const trimmed = value.trim()
+  if (trimmed) {
+    if (kind === 'node') {
+      const node = activeCanvas.value.nodes.find(n => n.id === id)
+      if (node && node.name !== trimmed) {
+        node.name = trimmed
+        pushHistory(true)
+      }
+    } else if (kind === 'zone') {
+      const zone = activeCanvas.value.zones.find(z => z.id === id)
+      if (zone && zone.title !== trimmed) {
+        zone.title = trimmed
+        pushHistory(true)
+      }
+    }
+  }
+  inlineEdit.value = null
+}
+
+function cancelInlineRename() {
+  inlineEdit.value = null
+}
+
+// ==================== Inspector Mutations ====================
+
+function updateSelectedNode(patch, commit = false) {
+  if (selection.value?.kind !== 'node' || !activeCanvas.value) return
+  const node = activeCanvas.value.nodes.find(n => n.id === selection.value.id)
+  if (!node) return
+  Object.assign(node, patch)
+  dirty.value = true
+  if (commit) pushHistory(true)
+}
+
+function updateSelectedEdge(patch, commit = false) {
+  if (selection.value?.kind !== 'edge' || !activeCanvas.value) return
+  const edge = activeCanvas.value.edges.find(e => e.id === selection.value.id)
+  if (!edge) return
+  Object.assign(edge, patch)
+  dirty.value = true
+  if (commit) pushHistory(true)
+}
+
+function updateSelectedZone(patch, commit = false) {
+  if (selection.value?.kind !== 'zone' || !activeCanvas.value) return
+  const zone = activeCanvas.value.zones.find(z => z.id === selection.value.id)
+  if (!zone) return
+  Object.assign(zone, patch)
+  dirty.value = true
+  if (commit) pushHistory(true)
+}
+
+function updateActiveCanvasMeta(patch) {
+  if (!activeCanvas.value) return
+  Object.assign(activeCanvas.value, patch)
+  dirty.value = true
+}
+
+function onIconPicked(iconPath) {
+  updateSelectedNode({ icon: iconPath }, true)
+}
+
+function duplicateSelectedNode() {
+  if (selection.value?.kind !== 'node' || !activeCanvas.value) return
+  const src = activeCanvas.value.nodes.find(n => n.id === selection.value.id)
+  if (!src) return
+  const copy = {
+    ...src,
+    id: createTopologyId('node'),
+    name: `${src.name} 副本`.slice(0, 64),
+    x: src.x + 36,
+    y: src.y + 36
+  }
+  activeCanvas.value.nodes.push(copy)
+  selection.value = { kind: 'node', id: copy.id }
+  pushHistory(true)
+}
+
+function reverseSelectedEdge() {
+  if (selection.value?.kind !== 'edge' || !activeCanvas.value) return
+  const edge = activeCanvas.value.edges.find(e => e.id === selection.value.id)
+  if (!edge) return
+  const prevSource = edge.source
+  const prevSourcePort = edge.source_port
+  edge.source = edge.target
+  edge.source_port = edge.target_port
+  edge.target = prevSource
+  edge.target_port = prevSourcePort
+  pushHistory(true)
+}
+
+function deleteSelected() {
+  if (!selection.value || !activeCanvas.value) return
+  const { kind, id } = selection.value
+  if (kind === 'node') {
+    activeCanvas.value.nodes = activeCanvas.value.nodes.filter(n => n.id !== id)
+    activeCanvas.value.edges = activeCanvas.value.edges.filter(e => e.source !== id && e.target !== id)
+  } else if (kind === 'edge') {
+    activeCanvas.value.edges = activeCanvas.value.edges.filter(e => e.id !== id)
+  } else if (kind === 'zone') {
+    activeCanvas.value.zones = activeCanvas.value.zones.filter(z => z.id !== id)
+  }
+  selection.value = null
+  pushHistory(true)
+}
+
+// ==================== Multi-Canvas Management ====================
+
+function openNewCanvasModal() {
+  if (canvases.value.length >= 32) {
+    toast.warn('最多支持创建 32 张拓扑画布')
+    return
+  }
+  newCanvasForm.value = {
+    name: `网络方案 ${canvases.value.length + 1}`,
+    description: '',
+    template: 'empty'
+  }
+  newCanvasDialogRef.value?.showModal()
+  nextTick(() => {
+    newCanvasNameInputRef.value?.focus()
+    newCanvasNameInputRef.value?.select()
+  })
+}
+
+function closeNewCanvasModal() {
+  newCanvasDialogRef.value?.close()
+}
+
+function createCanvasFromModal() {
+  const name = newCanvasForm.value.name.trim()
+  if (!name) return
+  const desc = newCanvasForm.value.description.trim()
+  const next = newCanvasForm.value.template === 'home'
+    ? createHomeTemplateCanvas(name)
+    : createEmptyCanvas(name, desc)
+  if (desc) next.description = desc
+  canvases.value.push(next)
+  activeCanvasId.value = next.id
+  selection.value = null
+  editMode.value = true
+  dirty.value = true
+  resetHistoryForActiveCanvas()
+  closeNewCanvasModal()
+  nextTick(() => {
+    if (next.nodes.length) fitToScreen()
+  })
+  toast.success(`已创建画布「${name}」`)
+}
+
+function duplicateActiveCanvas() {
+  if (!activeCanvas.value) return
+  if (canvases.value.length >= 32) {
+    toast.warn('最多支持创建 32 张拓扑画布')
+    return
+  }
+  const copy = duplicateCanvas(activeCanvas.value)
+  canvases.value.push(copy)
+  activeCanvasId.value = copy.id
+  selection.value = null
+  dirty.value = true
+  resetHistoryForActiveCanvas()
+  toast.success(`已复制为「${copy.name}」`)
+}
+
+function deleteActiveCanvas() {
+  if (!activeCanvas.value || canvases.value.length <= 1) return
+  const target = activeCanvas.value
+  if (!window.confirm(`确定删除拓扑画布「${target.name}」吗？保存后将永久移除。`)) return
+  const idx = canvases.value.findIndex(c => c.id === target.id)
+  canvases.value.splice(idx, 1)
+  activeCanvasId.value = canvases.value[Math.max(0, idx - 1)].id
+  selection.value = null
+  dirty.value = true
+  resetHistoryForActiveCanvas()
+  toast.info(`已移除画布「${target.name}」，请点击保存生效`)
+}
+
+function exportActiveCanvas() {
+  if (!activeCanvas.value) return
+  const json = exportCanvasToJSON(activeCanvas.value)
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  const safeName = (activeCanvas.value.name || 'topology').replace(/[\\/:*?"<>|]/g, '_')
+  a.href = url
+  a.download = `${safeName}.topology.json`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+  toast.success('已导出当前拓扑 JSON')
+}
+
+function triggerImportFile() {
+  importInputRef.value?.click()
+}
+
+async function onImportFileSelected(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  if (canvases.value.length >= 32) {
+    toast.warn('最多支持 32 张拓扑画布，请先删除不需要的画布')
+    return
+  }
+  try {
+    const text = await file.text()
+    const imported = parseImportedCanvasJSON(text)
+    canvases.value.push(imported)
+    activeCanvasId.value = imported.id
+    selection.value = null
+    dirty.value = true
+    resetHistoryForActiveCanvas()
+    await nextTick()
+    fitToScreen()
+    toast.success(`已导入拓扑「${imported.name}」，请点击保存`)
+  } catch (err) {
+    toast.error(err.message || '导入失败')
+  }
+}
+
+// ==================== Keyboard Shortcuts ====================
+
+function isTypingTarget(target) {
+  if (!target) return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
+
+function onKeydown(event) {
+  const mod = event.metaKey || event.ctrlKey
+  if (mod && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    if (dirty.value) saveDocument()
+    return
+  }
+  if (isTypingTarget(event.target)) return
+
+  if (mod && event.key.toLowerCase() === 'z') {
+    if (!editMode.value) return
+    event.preventDefault()
+    if (event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (mod && event.key.toLowerCase() === 'y') {
+    if (!editMode.value) return
+    event.preventDefault()
+    redo()
+    return
+  }
+  if (event.key === 'Escape') {
+    if (interaction.value?.kind === 'connect') {
+      onWindowPointerUp()
+    } else {
+      selection.value = null
+    }
+    return
+  }
+  if (!editMode.value || !selection.value) return
+
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    deleteSelected()
+    return
+  }
+  if (selection.value.kind === 'node' && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+    event.preventDefault()
+    const step = event.shiftKey ? 20 : 4
+    const node = activeCanvas.value?.nodes.find(n => n.id === selection.value.id)
+    if (!node) return
+    if (event.key === 'ArrowUp') node.y -= step
+    if (event.key === 'ArrowDown') node.y += step
+    if (event.key === 'ArrowLeft') node.x -= step
+    if (event.key === 'ArrowRight') node.x += step
+    pushHistory(true)
+  }
+}
+
+function onBeforeUnload(event) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(() => {
+  if (!dirty.value) return true
+  return window.confirm('当前网络拓扑有尚未保存的更改，确定离开此页面吗？')
+})
+
+watch(() => activeCanvas.value?.name, () => {
+  // Keep tab reactivity smooth
+})
+
+onMounted(() => {
+  loadDocument()
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('pointermove', onWindowPointerMove)
+  window.removeEventListener('pointerup', onWindowPointerUp)
+})
+</script>
+
+<style scoped>
+.topo-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar-h) - 48px);
+  min-height: 540px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--card-border);
+  background: var(--card-bg);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+/* ==================== Top Toolbar ==================== */
+.topo-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar-bg);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.topo-toolbar-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+
+.topo-canvas-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  max-width: 100%;
+}
+
+.topo-canvas-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: var(--transition-smooth);
+}
+
+.topo-canvas-tab:hover {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--ink);
+}
+
+.topo-canvas-tab.active {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.topo-tab-icon {
+  color: var(--brand-light);
+  flex-shrink: 0;
+}
+
+.topo-tab-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topo-tab-count {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--strip-bg);
+  color: var(--faint);
+}
+
+.topo-canvas-tab.active .topo-tab-count {
+  background: rgba(99, 102, 241, 0.2);
+  color: var(--brand-light);
+}
+
+.topo-add-canvas-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: var(--transition-smooth);
+}
+
+.topo-add-canvas-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand-light);
+  background: rgba(99, 102, 241, 0.08);
+}
+
+.topo-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.topo-dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: var(--warn);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.topo-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* ==================== Workspace Layout ==================== */
+.topo-workspace {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  position: relative;
+}
+
+/* ==================== Left Palette ==================== */
+.topo-palette {
+  width: 236px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card-bg);
+  border-right: 1px solid var(--line);
+  min-height: 0;
+  z-index: 15;
+  transition: width 0.2s ease;
+}
+
+.topo-palette.collapsed {
+  width: 48px;
+}
+
+.topo-palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.topo-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.topo-icon-btn:hover {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--ink);
+}
+
+.topo-palette-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.topo-palette-tip {
+  font-size: 11px;
+  color: var(--faint);
+  line-height: 1.45;
+}
+
+.topo-palette-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.topo-palette-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.2px;
+}
+
+.topo-palette-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.topo-palette-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 9px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--strip-bg);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: grab;
+  transition: var(--transition-smooth);
+}
+
+.topo-palette-item:hover {
+  border-color: var(--item-color, var(--brand));
+  background: var(--card-hover-bg);
+  transform: translateY(-1px);
+}
+
+.topo-palette-item:active {
+  cursor: grabbing;
+}
+
+.topo-palette-zone {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 9px 11px;
+  border-style: dashed;
+  color: var(--brand-light);
+}
+
+.topo-palette-icon {
+  color: var(--item-color, var(--brand));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.topo-palette-label {
+  text-align: center;
+  line-height: 1.25;
+}
+
+/* ==================== Canvas Stage ==================== */
+.topo-stage {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--canvas);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+}
+
+.topo-stage.show-grid {
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.24) 1px, transparent 1px);
+  background-size: var(--grid-size, 20px) var(--grid-size, 20px);
+  background-position: var(--grid-ox, 0px) var(--grid-oy, 0px);
+}
+
+.topo-stage.is-panning {
+  cursor: grabbing;
+}
+
+.topo-stage.is-connecting {
+  cursor: crosshair;
+}
+
+.topo-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* ==================== Zones ==================== */
+.topo-zone {
+  position: absolute;
+  border-radius: 14px;
+  border: 1.5px dashed var(--zone-border);
+  background: var(--zone-soft);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topo-zone.selected {
+  border-style: solid;
+  border-color: var(--zone-color);
+  box-shadow: 0 0 0 3px var(--zone-soft);
+}
+
+.topo-zone-header {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  margin: 8px 0 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--card-bg);
+  border: 1px solid var(--zone-border);
+  color: var(--zone-color);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.topo-zone.editable .topo-zone-header {
+  cursor: move;
+}
+
+.topo-zone-resize {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  border-right: 2.5px solid var(--zone-color);
+  border-bottom: 2.5px solid var(--zone-color);
+  border-radius: 0 0 4px 0;
+  opacity: 0.7;
+}
+
+.topo-zone-resize:hover {
+  opacity: 1;
+}
+
+/* ==================== SVG Edges Layer ==================== */
+.topo-svg-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.topo-guide-line {
+  stroke: var(--brand-cyan);
+  stroke-width: 1;
+  stroke-dasharray: 5 5;
+  opacity: 0.85;
+}
+
+.topo-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.topo-edge-path {
+  fill: none;
+  stroke: var(--edge-color, var(--brand));
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+  transition: stroke-width 0.15s ease, opacity 0.15s ease;
+}
+
+.topo-edge-group:hover .topo-edge-path,
+.topo-edge-path.selected {
+  stroke-width: 3.2;
+  opacity: 1;
+  filter: drop-shadow(0 0 6px var(--edge-color, var(--brand)));
+}
+
+.topo-edge-path.dashed {
+  stroke-dasharray: 7 5;
+}
+
+.topo-edge-path.animated {
+  stroke-dasharray: 8 6;
+  animation: topo-edge-flow 1.1s linear infinite;
+}
+
+.topo-edge-draft {
+  fill: none;
+  stroke: var(--brand-cyan);
+  stroke-width: 2.25;
+  stroke-dasharray: 6 4;
+}
+
+@keyframes topo-edge-flow {
+  from {
+    stroke-dashoffset: 28;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.topo-edge-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--popover-bg);
+  border: 1px solid var(--edge-color, var(--line));
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  z-index: 6;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topo-edge-label:hover,
+.topo-edge-label.selected {
+  transform: translate(-50%, -50%) scale(1.06);
+  box-shadow: 0 0 0 2px var(--edge-color, var(--brand));
+}
+
+/* ==================== Equipment Nodes ==================== */
+.topo-node {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 13px 10px 15px;
+  border-radius: 13px;
+  background: var(--card-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card), var(--inner-highlight);
+  cursor: pointer;
+  z-index: 8;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topo-node.is-compact {
+  padding: 8px 10px 8px 12px;
+  gap: 9px;
+  border-radius: 11px;
+}
+
+.topo-node.editable {
+  cursor: grab;
+}
+
+.topo-node.editable:active {
+  cursor: grabbing;
+}
+
+.topo-node:hover {
+  border-color: var(--node-border);
+  box-shadow: var(--shadow-hover);
+}
+
+.topo-node.selected {
+  border-color: var(--node-color);
+  box-shadow: 0 0 0 2px var(--node-soft), 0 12px 30px rgba(0, 0, 0, 0.32);
+  z-index: 12;
+}
+
+.topo-node.connect-target {
+  border-color: var(--brand-cyan);
+  box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.25);
+}
+
+.topo-node-accent {
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3.5px;
+  border-radius: 0 3px 3px 0;
+  background: var(--node-color);
+}
+
+.topo-node-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--node-soft);
+  border: 1px solid var(--node-border);
+  color: var(--node-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.topo-node.is-compact .topo-node-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.topo-node-icon img {
+  object-fit: contain;
+}
+
+.topo-node-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.topo-node-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+
+.topo-node-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+
+.topo-node-ip {
+  font-size: 10.5px;
+  color: var(--node-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.topo-inline-input {
+  width: 100%;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--brand);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* ==================== Connection Ports ==================== */
+.topo-port {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--popover-bg);
+  border: 2px solid var(--node-color);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.8);
+  transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease;
+  cursor: crosshair;
+  z-index: 16;
+}
+
+.topo-node:hover .topo-port,
+.topo-node.selected .topo-port,
+.topo-stage.is-connecting .topo-port {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.topo-port:hover,
+.topo-port.is-active {
+  background: var(--node-color);
+  transform: translate(-50%, -50%) scale(1.28);
+}
+
+.port-top { top: 0; left: 50%; }
+.port-right { top: 50%; left: 100%; }
+.port-bottom { top: 100%; left: 50%; }
+.port-left { top: 50%; left: 0; }
+
+/* ==================== Floating Canvas Controls ==================== */
+.topo-floating-bar {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--popover-bg);
+  border: 1px solid var(--popover-border);
+  box-shadow: var(--shadow-card);
+  z-index: 25;
+}
+
+.topo-bar-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  transition: var(--transition-smooth);
+}
+
+.topo-bar-btn:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--ink);
+}
+
+.topo-bar-btn.active {
+  background: rgba(99, 102, 241, 0.18);
+  color: var(--brand-light);
+}
+
+.topo-bar-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.topo-zoom-readout {
+  min-width: 48px;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.topo-zoom-readout:hover {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--ink);
+}
+
+.topo-bar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 4px;
+}
+
+.topo-edit-hint {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--popover-bg);
+  border: 1px solid var(--popover-border);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  max-width: calc(100% - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 22;
+}
+
+/* ==================== Overlay / Empty States ==================== */
+.topo-overlay-state,
+.topo-empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  z-index: 10;
+  pointer-events: none;
+  color: var(--muted);
+}
+
+.topo-empty-card {
+  pointer-events: auto;
+  max-width: 440px;
+  margin: 16px;
+  padding: 28px 26px;
+  border-radius: 18px;
+  background: var(--card-bg);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.topo-empty-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: var(--brand-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.topo-empty-card h3 {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.topo-empty-card p {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.topo-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* ==================== New Canvas Modal ==================== */
+.topo-modal {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: 460px;
+  width: calc(100% - 32px);
+}
+
+.topo-modal::backdrop {
+  background: rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(6px);
+}
+
+.topo-modal-card {
+  border-radius: 16px;
+  background: var(--modal-bg);
+  border: 1px solid var(--modal-border);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  color: var(--ink);
+}
+
+.topo-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.topo-modal-head h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.topo-modal-body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.topo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.topo-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.topo-field input[type='text'] {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--ink);
+}
+
+.topo-field input[type='text']:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16);
+}
+
+.topo-template-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.topo-choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--strip-bg);
+  cursor: pointer;
+  transition: var(--transition-smooth);
+}
+
+.topo-choice-card input {
+  display: none;
+}
+
+.topo-choice-card strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.topo-choice-card span {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.topo-choice-card.active {
+  border-color: var(--brand);
+  background: rgba(99, 102, 241, 0.14);
+}
+
+.topo-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.spin {
+  animation: topo-spin 1s linear infinite;
+}
+
+@keyframes topo-spin {
+  to { transform: rotate(360deg); }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topo-edge-path.animated {
+    animation: none;
+  }
+}
+
+@media (max-width: 1023px) {
+  .topo-page {
+    height: calc(100dvh - var(--topbar-h) - 32px);
+  }
+  .topo-palette {
+    width: 184px;
+  }
+  .topo-palette-grid {
+    grid-template-columns: 1fr;
+  }
+  .topo-edit-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .topo-palette {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.35);
+  }
+  .topo-template-choices {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

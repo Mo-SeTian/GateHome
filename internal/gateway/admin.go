@@ -36,6 +36,7 @@ type Admin struct {
 	adminPort             int
 	updateMu              sync.Mutex
 	mu                    sync.Mutex
+	topologyMu            sync.RWMutex
 	authMu                sync.RWMutex
 	sessions              map[[32]byte]adminSession
 	passkeyFlows          map[string]passkeyFlow
@@ -169,7 +170,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 		defer controller.SetReadDeadline(time.Time{})
 	}
 	limit := int64(128 << 10)
-	if r.URL.Path == "/api/config" || r.URL.Path == "/api/editor/config" {
+	if r.URL.Path == "/api/config" || r.URL.Path == "/api/editor/config" || r.URL.Path == "/api/topology" {
 		limit = 1 << 20
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
@@ -242,6 +243,7 @@ func (a *Admin) Handler() http.Handler {
 	mux.HandleFunc("GET /api/runtime", a.requireAuth(a.runtimeStatus))
 	a.routeImageRoutes(mux)
 	a.iconRoutes(mux)
+	a.topologyRoutes(mux)
 	a.assistantRoutes(mux)
 	a.dockerRoutes(mux)
 	mcpHandler := a.mcpRoutes(mux)

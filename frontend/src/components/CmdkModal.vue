@@ -155,6 +155,7 @@ import {
   RefreshCw,
   HardDriveDownload,
   Settings,
+  Share2,
   Moon,
   PlusCircle,
   Power,
@@ -198,6 +199,13 @@ const pages = [
     path: '/overview',
     icon: LayoutDashboard,
     keywords: ['首页', '大盘', 'dashboard', 'home', '概览']
+  },
+  {
+    title: '网络拓扑 (Topology)',
+    subtitle: '多画布自由拖拽编辑家庭网络结构、设备连线与区域分组',
+    path: '/topology',
+    icon: Share2,
+    keywords: ['拓扑', '网络拓扑', '布线', '架构图', '画布', 'topology', 'network', 'diagram', 'router', 'nas']
   },
   {
     title: '网关接入 · 反向代理 (Routes)',

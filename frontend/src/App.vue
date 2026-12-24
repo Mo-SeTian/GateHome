@@ -16,7 +16,7 @@
         <TopHeader />
 
         <!-- View Content Area with Smooth Page Transition -->
-        <main :inert="assistantOverlay" class="page-viewport" :class="{ 'with-assistant': showAssistant }">
+        <main :inert="assistantOverlay" class="page-viewport" :class="{ 'with-assistant': showAssistant, 'full-width': route.meta.fullWidth }">
           <router-view v-slot="{ Component }">
             <transition name="page-fade" mode="out-in">
               <component :is="Component" />
@@ -154,6 +154,10 @@ onMounted(() => {
   max-width: 1540px;
   width: 100%;
   margin: 0 auto;
+}
+
+.page-viewport.full-width {
+  max-width: none;
 }
 
 .assistant-drawer {

@@ -54,7 +54,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   House, GitFork, Power, Box, X, LayoutDashboard, Network, Compass,
-  ShieldAlert, ScrollText, Activity, Settings
+  ShieldAlert, ScrollText, Activity, Settings, Share2
 } from 'lucide-vue-next'
 import { useAppStore } from '@/composables/useAppStore'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
@@ -63,6 +63,7 @@ const route = useRoute()
 const sections = [
   [
     ['/overview', '概览', LayoutDashboard],
+    ['/topology', '网络拓扑', Share2],
     ['/sunpanel', '导航与图标', Compass]
   ],
   [

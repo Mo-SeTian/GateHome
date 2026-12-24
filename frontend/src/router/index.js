@@ -13,6 +13,12 @@ const routes = [
     meta: { title: '概览', icon: 'LayoutDashboard' }
   },
   {
+    path: '/topology',
+    name: 'Topology',
+    component: () => import('@/views/TopologyView.vue'),
+    meta: { title: '网络拓扑', icon: 'Share2', fullWidth: true }
+  },
+  {
     path: '/routes',
     name: 'Routes',
     component: () => import('@/views/GatewayAccessHubView.vue'),

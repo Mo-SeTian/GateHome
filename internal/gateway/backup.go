@@ -103,6 +103,7 @@ func snapshotBackupPaths(paths StoragePaths, state State) (backupPayload, error)
 		return b, err
 	}
 	names = append(names, mihomoNames...)
+	names = append(names, topologyFileName)
 	for _, name := range names {
 		var f *os.File
 		image := isBackupImage(name)
@@ -318,6 +319,9 @@ func restoreTargets(paths StoragePaths, full bool, incoming map[string][]byte) [
 		}
 		for _, name := range []string{"route-images", "subscriptions"} {
 			targets = append(targets, restoreTarget{name, paths.directory(name), true})
+		}
+		if _, ok := incoming[topologyFileName]; ok {
+			targets = append(targets, restoreTarget{topologyFileName, paths.file(topologyFileName), false})
 		}
 		for _, name := range slices.Sorted(maps.Keys(incoming)) {
 			if strings.HasPrefix(name, "icons/") && safeBackupFile(name) {

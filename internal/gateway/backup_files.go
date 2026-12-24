@@ -33,6 +33,9 @@ func safeBackupFile(name string) bool {
 		return ok
 	}
 
+	if name == topologyFileName {
+		return true
+	}
 	if strings.HasPrefix(name, "route-images/") && strings.HasSuffix(name, ".img") {
 		return routeImageID.MatchString(strings.TrimSuffix(strings.TrimPrefix(name, "route-images/"), ".img"))
 	}
@@ -135,6 +138,10 @@ func validateBackupFiles(payload backupPayload) error {
 			}
 		case strings.HasPrefix(name, "mihomo/"):
 			if err := validateMihomoBackupFile(name, data); err != nil {
+				return err
+			}
+		case name == topologyFileName:
+			if err := validateTopologyBackupData(data); err != nil {
 				return err
 			}
 		case strings.HasPrefix(name, "subscriptions/"):
