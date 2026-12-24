@@ -84,7 +84,7 @@
             <label>设备图标</label>
             <div class="topo-icon-picker-row">
               <div class="topo-icon-preview" :style="nodeAccentStyle">
-                <img v-if="selectedNode.icon" :src="selectedNode.icon" alt="" width="24" height="24" />
+                <img v-if="selectedNode.icon" :src="routeImageUrl(selectedNode.icon)" alt="" width="24" height="24" />
                 <component :is="resolveNodeIcon(selectedNode.type)" v-else :size="20" />
               </div>
               <div class="topo-icon-actions">
@@ -166,7 +166,7 @@
         <template v-else>
           <div class="topo-view-hero" :style="nodeAccentStyle">
             <div class="topo-view-hero-icon">
-              <img v-if="selectedNode.icon" :src="selectedNode.icon" alt="" width="28" height="28" />
+              <img v-if="selectedNode.icon" :src="routeImageUrl(selectedNode.icon)" alt="" width="28" height="28" />
               <component :is="resolveNodeIcon(selectedNode.type)" v-else :size="24" />
             </div>
             <div class="topo-view-hero-text">
@@ -558,6 +558,7 @@ import {
   getColorMeta
 } from '@/api/topology'
 import { copyText as copyToClipboard } from '@/api/clipboard'
+import { routeImageUrl } from '@/api/icons'
 import { useToast } from '@/composables/useToast'
 
 const props = defineProps({
@@ -1171,12 +1172,30 @@ async function copyText(text) {
   border: 1px solid var(--line);
 }
 
+@media (max-width: 1320px) {
+  .topo-inspector {
+    width: 268px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .topo-inspector {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(300px, 85vw);
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35);
+    z-index: 35;
+  }
+}
+
 @media (max-width: 1023px) {
   .topo-inspector {
     position: fixed;
     inset: auto 0 0 0;
     width: 100%;
-    max-height: 62dvh;
+    max-height: 60dvh;
     border-left: none;
     border-top: 1px solid var(--line);
     border-radius: 16px 16px 0 0;

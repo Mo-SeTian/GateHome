@@ -59,6 +59,8 @@ test('template canvas, duplicateCanvas, and JSON export/import preserve topology
 test('computeFitViewport centers content inside container bounds', () => {
   const template = createHomeTemplateCanvas()
   const vp = computeFitViewport(template, 1200, 720)
-  assert.ok(vp.zoom >= 0.35 && vp.zoom <= 1.25)
+  assert.ok(vp.zoom >= 0.22 && vp.zoom <= 1.25)
   assert.ok(Number.isFinite(vp.x) && Number.isFinite(vp.y))
+  const mobileVp = computeFitViewport(template, 356, 680)
+  assert.ok(mobileVp.zoom >= 0.22 && mobileVp.zoom < 0.35)
 })

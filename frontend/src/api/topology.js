@@ -276,9 +276,10 @@ export function computeFitViewport(canvas, containerWidth, containerHeight, padd
 
   const contentW = Math.max(1, maxX - minX)
   const contentH = Math.max(1, maxY - minY)
-  const availW = Math.max(120, containerWidth - padding * 2)
-  const availH = Math.max(120, containerHeight - padding * 2)
-  const zoom = Math.max(0.35, Math.min(1.25, Math.min(availW / contentW, availH / contentH)))
+  const pad = Math.min(padding, Math.max(20, Math.min(containerWidth, containerHeight) * 0.08))
+  const availW = Math.max(120, containerWidth - pad * 2)
+  const availH = Math.max(120, containerHeight - pad * 2)
+  const zoom = Math.max(0.22, Math.min(1.25, Math.min(availW / contentW, availH / contentH)))
 
   const cx = (minX + maxX) / 2
   const cy = (minY + maxY) / 2

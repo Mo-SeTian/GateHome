@@ -294,7 +294,7 @@
           >
             <div class="topo-node-accent" />
             <div class="topo-node-icon">
-              <img v-if="node.icon" :src="node.icon" alt="" width="24" height="24" draggable="false" />
+              <img v-if="node.icon" :src="routeImageUrl(node.icon)" alt="" width="24" height="24" draggable="false" />
               <component :is="resolveNodeIcon(node.type)" v-else :size="node.size === 'compact' ? 18 : 20" />
             </div>
             <div class="topo-node-content">
@@ -528,6 +528,7 @@ import {
   ZoomOut
 } from 'lucide-vue-next'
 import { adminApi } from '@/api/admin'
+import { routeImageUrl } from '@/api/icons'
 import {
   GRID_SIZE,
   TOPOLOGY_NODE_TYPE_MAP,
@@ -584,14 +585,24 @@ const paletteGroups = computed(() => {
   return Array.from(map.entries()).map(([category, items]) => ({ category, items }))
 })
 
+const compactMedia = typeof window !== 'undefined' ? window.matchMedia('(max-width: 1180px)') : null
+const isCompactLayout = ref(Boolean(compactMedia?.matches))
+const onCompactChange = e => {
+  isCompactLayout.value = e.matches
+  if (e.matches) {
+    paletteCollapsed.value = true
+    inspectorOpen.value = false
+  }
+}
+
 const loading = ref(true)
 const saving = ref(false)
 const dirty = ref(false)
 const editMode = ref(false)
 const showGrid = ref(true)
 const snapToGrid = ref(true)
-const paletteCollapsed = ref(false)
-const inspectorOpen = ref(true)
+const paletteCollapsed = ref(Boolean(compactMedia?.matches))
+const inspectorOpen = ref(!compactMedia?.matches)
 const iconPickerOpen = ref(false)
 
 const canvases = ref([])
@@ -715,20 +726,31 @@ function zoneStyle(zone) {
   }
 }
 
+function captureCanvasContent(canvas) {
+  return cloneCanvasData({
+    id: canvas.id,
+    name: canvas.name,
+    description: canvas.description || '',
+    zones: canvas.zones || [],
+    nodes: canvas.nodes || [],
+    edges: canvas.edges || []
+  })
+}
+
 function resetHistoryForActiveCanvas() {
   if (!activeCanvas.value) {
     undoStack.value = []
     redoStack.value = []
     return
   }
-  undoStack.value = [cloneCanvasData(activeCanvas.value)]
+  undoStack.value = [captureCanvasContent(activeCanvas.value)]
   redoStack.value = []
 }
 
 function pushHistory(markDirty = true) {
   if (!activeCanvas.value) return
   if (markDirty) dirty.value = true
-  const snap = cloneCanvasData(activeCanvas.value)
+  const snap = captureCanvasContent(activeCanvas.value)
   const last = undoStack.value[undoStack.value.length - 1]
   if (last && JSON.stringify(last) === JSON.stringify(snap)) return
   undoStack.value.push(snap)
@@ -739,7 +761,17 @@ function pushHistory(markDirty = true) {
 function applyCanvasSnapshot(snapshot) {
   const idx = canvases.value.findIndex(c => c.id === activeCanvasId.value)
   if (idx === -1) return
-  canvases.value[idx] = cloneCanvasData(snapshot)
+  const currentViewport = { ...(canvases.value[idx].viewport || { x: 0, y: 0, zoom: 1 }) }
+  const restored = cloneCanvasData(snapshot)
+  canvases.value[idx] = {
+    ...canvases.value[idx],
+    name: restored.name,
+    description: restored.description,
+    zones: restored.zones,
+    nodes: restored.nodes,
+    edges: restored.edges,
+    viewport: currentViewport
+  }
   dirty.value = true
   if (selection.value) {
     const c = canvases.value[idx]
@@ -848,7 +880,12 @@ function switchCanvas(id) {
 function toggleEditMode() {
   editMode.value = !editMode.value
   if (editMode.value) {
-    inspectorOpen.value = true
+    if (isCompactLayout.value) {
+      paletteCollapsed.value = true
+      inspectorOpen.value = false
+    } else {
+      inspectorOpen.value = true
+    }
   } else {
     cancelInlineRename()
     interaction.value = null
@@ -857,8 +894,8 @@ function toggleEditMode() {
 
 function enterEditAndAddFirst() {
   editMode.value = true
-  inspectorOpen.value = true
-  paletteCollapsed.value = false
+  inspectorOpen.value = !isCompactLayout.value
+  paletteCollapsed.value = isCompactLayout.value
   addNodeAtCenter('router')
 }
 
@@ -1087,6 +1124,24 @@ function onPortPointerLeave(nodeId, port) {
   }
 }
 
+function findTargetNodeAtPoint(point, excludeId, padding = 14) {
+  if (!activeCanvas.value) return null
+  for (let i = activeCanvas.value.nodes.length - 1; i >= 0; i--) {
+    const node = activeCanvas.value.nodes[i]
+    if (node.id === excludeId) continue
+    const dims = getNodeDimensions(node)
+    if (
+      point.x >= node.x - padding &&
+      point.x <= node.x + dims.width + padding &&
+      point.y >= node.y - padding &&
+      point.y <= node.y + dims.height + padding
+    ) {
+      return node
+    }
+  }
+  return null
+}
+
 function findClosestPort(node, point) {
   let best = 'left'
   let minDist = Infinity
@@ -1183,6 +1238,9 @@ function onWindowPointerMove(event) {
   }
 
   if (state.kind === 'connect') {
+    const worldPt = screenToWorld(event.clientX, event.clientY)
+    const hitNode = findTargetNodeAtPoint(worldPt, state.sourceNodeId)
+    hoverTargetNodeId.value = hitNode ? hitNode.id : null
     if (hoverTargetPort.value) {
       const targetNode = activeCanvas.value.nodes.find(n => n.id === hoverTargetPort.value.nodeId)
       if (targetNode) {
@@ -1190,7 +1248,14 @@ function onWindowPointerMove(event) {
         return
       }
     }
-    state.current = screenToWorld(event.clientX, event.clientY)
+    if (hitNode) {
+      const closestPort = findClosestPort(hitNode, worldPt)
+      state.targetPort = closestPort
+      state.current = getPortPosition(hitNode, closestPort)
+      return
+    }
+    state.targetPort = null
+    state.current = worldPt
   }
 }
 
@@ -1208,11 +1273,12 @@ function onWindowPointerUp() {
   if ((state.kind === 'drag-node' || state.kind === 'drag-zone' || state.kind === 'resize-zone') && state.moved) {
     pushHistory(true)
   } else if (state.kind === 'connect') {
-    const targetId = hoverTargetPort.value?.nodeId || hoverTargetNodeId.value
+    const geometricHit = findTargetNodeAtPoint(state.current, state.sourceNodeId)
+    const targetId = hoverTargetPort.value?.nodeId || geometricHit?.id || hoverTargetNodeId.value
     if (targetId && targetId !== state.sourceNodeId) {
       const targetNode = activeCanvas.value.nodes.find(n => n.id === targetId)
       if (targetNode) {
-        const targetPort = hoverTargetPort.value?.port || findClosestPort(targetNode, state.current)
+        const targetPort = hoverTargetPort.value?.port || state.targetPort || findClosestPort(targetNode, state.current)
         const srcNode = activeCanvas.value.nodes.find(n => n.id === state.sourceNodeId)
         const edge = {
           id: createTopologyId('edge'),
@@ -1608,13 +1674,27 @@ watch(() => activeCanvas.value?.name, () => {
   // Keep tab reactivity smooth
 })
 
+watch(paletteCollapsed, collapsed => {
+  if (!collapsed && isCompactLayout.value) {
+    inspectorOpen.value = false
+  }
+})
+
+watch(inspectorOpen, open => {
+  if (open && isCompactLayout.value) {
+    paletteCollapsed.value = true
+  }
+})
+
 onMounted(() => {
   loadDocument()
+  compactMedia?.addEventListener('change', onCompactChange)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('beforeunload', onBeforeUnload)
 })
 
 onBeforeUnmount(() => {
+  compactMedia?.removeEventListener('change', onCompactChange)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('pointermove', onWindowPointerMove)
@@ -2515,29 +2595,64 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 1023px) {
-  .topo-page {
-    height: calc(100dvh - var(--topbar-h) - 32px);
-  }
+@media (max-width: 1320px) {
   .topo-palette {
-    width: 184px;
+    width: 196px;
   }
-  .topo-palette-grid {
-    grid-template-columns: 1fr;
+}
+
+@media (max-width: 1180px) {
+  .topo-palette:not(.collapsed) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 216px;
+    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.35);
+    z-index: 32;
+  }
+  .topo-palette.collapsed {
+    width: 44px;
   }
   .topo-edit-hint {
     display: none;
   }
 }
 
-@media (max-width: 640px) {
-  .topo-palette {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.35);
+@media (max-width: 1023px) {
+  .topo-page {
+    height: calc(100dvh - var(--topbar-h) - 32px);
   }
+}
+
+@media (max-width: 768px) {
+  .topo-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .topo-toolbar-left {
+    width: 100%;
+    flex: none;
+  }
+  .topo-canvas-tabs {
+    width: 100%;
+  }
+  .topo-toolbar-right {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .topo-floating-bar {
+    left: 10px;
+    bottom: 10px;
+    max-width: calc(100% - 20px);
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 640px) {
   .topo-template-choices {
     grid-template-columns: 1fr;
   }
