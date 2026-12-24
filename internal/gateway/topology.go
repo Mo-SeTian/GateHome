@@ -19,6 +19,7 @@ const (
 	maxTopologyNodesPerMap   = 200
 	maxTopologyEdgesPerMap   = 400
 	maxTopologyZonesPerMap   = 40
+	maxTopologyPortsPerNode  = 24
 	minTopologyZoom          = 0.2
 	maxTopologyZoom          = 3.0
 	maxTopologyCoordinateAbs = 50000
@@ -58,32 +59,41 @@ type TopologyZone struct {
 	Color  string  `json:"color,omitempty"`
 }
 
+type TopologyPort struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Rate string `json:"rate,omitempty"`
+}
+
 type TopologyNode struct {
-	ID       string  `json:"id"`
-	Type     string  `json:"type"`
-	Name     string  `json:"name"`
-	Subtitle string  `json:"subtitle,omitempty"`
-	IP       string  `json:"ip,omitempty"`
-	Icon     string  `json:"icon,omitempty"`
-	Color    string  `json:"color,omitempty"`
-	Size     string  `json:"size,omitempty"`
-	URL      string  `json:"url,omitempty"`
-	Notes    string  `json:"notes,omitempty"`
-	X        float64 `json:"x"`
-	Y        float64 `json:"y"`
+	ID       string         `json:"id"`
+	Type     string         `json:"type"`
+	Name     string         `json:"name"`
+	Subtitle string         `json:"subtitle,omitempty"`
+	IP       string         `json:"ip,omitempty"`
+	Icon     string         `json:"icon,omitempty"`
+	Color    string         `json:"color,omitempty"`
+	Size     string         `json:"size,omitempty"`
+	URL      string         `json:"url,omitempty"`
+	Notes    string         `json:"notes,omitempty"`
+	X        float64        `json:"x"`
+	Y        float64        `json:"y"`
+	Ports    []TopologyPort `json:"ports,omitempty"`
 }
 
 type TopologyEdge struct {
-	ID         string `json:"id"`
-	Source     string `json:"source"`
-	SourcePort string `json:"source_port"`
-	Target     string `json:"target"`
-	TargetPort string `json:"target_port"`
-	Label      string `json:"label,omitempty"`
-	Style      string `json:"style,omitempty"`
-	Dashed     bool   `json:"dashed,omitempty"`
-	Animated   bool   `json:"animated,omitempty"`
-	Color      string `json:"color,omitempty"`
+	ID                string `json:"id"`
+	Source            string `json:"source"`
+	SourcePort        string `json:"source_port"`
+	SourceInterfaceID string `json:"source_interface_id,omitempty"`
+	Target            string `json:"target"`
+	TargetPort        string `json:"target_port"`
+	TargetInterfaceID string `json:"target_interface_id,omitempty"`
+	Label             string `json:"label,omitempty"`
+	Style             string `json:"style,omitempty"`
+	Dashed            bool   `json:"dashed,omitempty"`
+	Animated          bool   `json:"animated,omitempty"`
+	Color             string `json:"color,omitempty"`
 }
 
 var (
@@ -108,6 +118,7 @@ var (
 		"nas":      true,
 		"server":   true,
 		"host":     true,
+		"vm":       true,
 		"pc":       true,
 		"docker":   true,
 		"vps":      true,
@@ -300,6 +311,7 @@ func normalizeTopologyDocument(doc TopologyDocument) (TopologyDocument, error) {
 
 		nodes := make([]TopologyNode, 0, len(canvas.Nodes))
 		seenNodes := make(map[string]bool, len(canvas.Nodes))
+		nodePortSets := make(map[string]map[string]bool, len(canvas.Nodes))
 		for _, n := range canvas.Nodes {
 			nid := strings.TrimSpace(n.ID)
 			if !validTopologyID(nid) || seenNodes[nid] {
@@ -349,6 +361,35 @@ func normalizeTopologyDocument(doc TopologyDocument) (TopologyDocument, error) {
 			if !validTopologyCoord(n.X) || !validTopologyCoord(n.Y) {
 				return TopologyDocument{}, errors.New("节点坐标无效")
 			}
+			if len(n.Ports) > maxTopologyPortsPerNode {
+				return TopologyDocument{}, errors.New("单个设备的网口数量超过上限（最多 24 个）")
+			}
+			var ports []TopologyPort
+			portSet := make(map[string]bool, len(n.Ports))
+			if len(n.Ports) > 0 {
+				ports = make([]TopologyPort, 0, len(n.Ports))
+				for _, p := range n.Ports {
+					pid := strings.TrimSpace(p.ID)
+					if !validTopologyID(pid) || portSet[pid] {
+						return TopologyDocument{}, errors.New("设备网口 ID 无效或重复")
+					}
+					portSet[pid] = true
+					pname := strings.TrimSpace(p.Name)
+					if pname == "" || len([]rune(pname)) > 24 {
+						return TopologyDocument{}, errors.New("网口名称不能为空且不超过 24 个字符")
+					}
+					prate := strings.TrimSpace(p.Rate)
+					if len([]rune(prate)) > 24 {
+						return TopologyDocument{}, errors.New("网口速率标签不超过 24 个字符")
+					}
+					ports = append(ports, TopologyPort{
+						ID:   pid,
+						Name: pname,
+						Rate: prate,
+					})
+				}
+			}
+			nodePortSets[nid] = portSet
 			nodes = append(nodes, TopologyNode{
 				ID:       nid,
 				Type:     ntype,
@@ -362,6 +403,7 @@ func normalizeTopologyDocument(doc TopologyDocument) (TopologyDocument, error) {
 				Notes:    notes,
 				X:        math.Round(n.X*10) / 10,
 				Y:        math.Round(n.Y*10) / 10,
+				Ports:    ports,
 			})
 		}
 
@@ -386,6 +428,14 @@ func normalizeTopologyDocument(doc TopologyDocument) (TopologyDocument, error) {
 			if !validTopologyPorts[dstPort] {
 				dstPort = "left"
 			}
+			srcIface := strings.TrimSpace(e.SourceInterfaceID)
+			if srcIface != "" && !nodePortSets[src][srcIface] {
+				return TopologyDocument{}, errors.New("连线引用的源设备网口不存在")
+			}
+			dstIface := strings.TrimSpace(e.TargetInterfaceID)
+			if dstIface != "" && !nodePortSets[dst][dstIface] {
+				return TopologyDocument{}, errors.New("连线引用的目标设备网口不存在")
+			}
 			label := strings.TrimSpace(e.Label)
 			if len([]rune(label)) > 48 {
 				return TopologyDocument{}, errors.New("连线标签不超过 48 个字符")
@@ -402,16 +452,18 @@ func normalizeTopologyDocument(doc TopologyDocument) (TopologyDocument, error) {
 				color = "brand"
 			}
 			edges = append(edges, TopologyEdge{
-				ID:         eid,
-				Source:     src,
-				SourcePort: srcPort,
-				Target:     dst,
-				TargetPort: dstPort,
-				Label:      label,
-				Style:      style,
-				Dashed:     e.Dashed,
-				Animated:   e.Animated,
-				Color:      color,
+				ID:                eid,
+				Source:            src,
+				SourcePort:        srcPort,
+				SourceInterfaceID: srcIface,
+				Target:            dst,
+				TargetPort:        dstPort,
+				TargetInterfaceID: dstIface,
+				Label:             label,
+				Style:             style,
+				Dashed:            e.Dashed,
+				Animated:          e.Animated,
+				Color:             color,
 			})
 		}
 

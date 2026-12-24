@@ -192,6 +192,37 @@ func TestTopologyValidation(t *testing.T) {
 				}},
 			},
 		},
+		{
+			name: "missing interface port reference",
+			doc: TopologyDocument{
+				Version: 1,
+				Canvases: []TopologyCanvas{{
+					ID:   "c1",
+					Name: "测试",
+					Nodes: []TopologyNode{
+						{
+							ID:    "m1",
+							Type:  "modem",
+							Name:  "光猫",
+							Ports: []TopologyPort{{ID: "p1", Name: "LAN1", Rate: "2.5G"}},
+						},
+						{
+							ID:    "v1",
+							Type:  "vm",
+							Name:  "软路由 VM",
+							Ports: []TopologyPort{{ID: "eth0", Name: "eth0", Rate: "2.5G"}},
+						},
+					},
+					Edges: []TopologyEdge{{
+						ID:                "e1",
+						Source:            "m1",
+						SourceInterfaceID: "nonexistent",
+						Target:            "v1",
+						TargetInterfaceID: "eth0",
+					}},
+				}},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -201,6 +232,77 @@ func TestTopologyValidation(t *testing.T) {
 				t.Fatalf("case %s expected 400, got %d (%s)", tc.name, rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestTopologyVMAndPortMappingRoundTrip(t *testing.T) {
+	_, h := testAdmin(t)
+	cookie := loginForTopologyTest(t, h)
+
+	doc := TopologyDocument{
+		Version:        1,
+		ActiveCanvasID: "vm-map",
+		Canvases: []TopologyCanvas{{
+			ID:       "vm-map",
+			Name:     "物理+虚拟机网口拓扑",
+			Viewport: TopologyViewport{X: 0, Y: 0, Zoom: 1},
+			Nodes: []TopologyNode{
+				{
+					ID:   "modem1",
+					Type: "modem",
+					Name: "光猫",
+					Ports: []TopologyPort{
+						{ID: "pon", Name: "PON", Rate: "光纤"},
+						{ID: "lan1", Name: "LAN1", Rate: "2.5G"},
+					},
+					X: 100,
+					Y: 60,
+				},
+				{
+					ID:   "vm1",
+					Type: "vm",
+					Name: "OpenWrt 软路由",
+					Ports: []TopologyPort{
+						{ID: "eth0", Name: "eth0", Rate: "2.5G WAN"},
+						{ID: "eth1", Name: "eth1", Rate: "2.5G LAN"},
+					},
+					X: 100,
+					Y: 260,
+				},
+			},
+			Edges: []TopologyEdge{{
+				ID:                "e_port1",
+				Source:            "modem1",
+				SourcePort:        "bottom",
+				SourceInterfaceID: "lan1",
+				Target:            "vm1",
+				TargetPort:        "top",
+				TargetInterfaceID: "eth0",
+				Label:             "LAN1→eth0 · 2.5G",
+				Style:             "orthogonal",
+				Animated:          true,
+				Color:             "cyan",
+			}},
+		}},
+	}
+
+	saveRec := adminRequest(h, "PUT", "/api/topology", doc, cookie, "")
+	if saveRec.Code != 200 {
+		t.Fatalf("PUT VM topology status = %d body = %s", saveRec.Code, saveRec.Body.String())
+	}
+	readRec := adminRequest(h, "GET", "/api/topology", nil, cookie, "")
+	if readRec.Code != 200 {
+		t.Fatalf("GET VM topology status = %d", readRec.Code)
+	}
+	var loaded TopologyDocument
+	if err := json.Unmarshal(readRec.Body.Bytes(), &loaded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(loaded.Canvases[0].Nodes) != 2 || loaded.Canvases[0].Nodes[1].Type != "vm" {
+		t.Fatalf("expected vm node preserved: %+v", loaded.Canvases[0].Nodes)
+	}
+	if len(loaded.Canvases[0].Nodes[0].Ports) != 2 || loaded.Canvases[0].Edges[0].SourceInterfaceID != "lan1" || loaded.Canvases[0].Edges[0].TargetInterfaceID != "eth0" {
+		t.Fatalf("expected port mapping preserved: %+v", loaded.Canvases[0])
 	}
 }
 

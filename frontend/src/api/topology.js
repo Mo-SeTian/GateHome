@@ -1,4 +1,7 @@
 export const GRID_SIZE = 20
+export const MAX_PORTS_PER_NODE = 24
+
+export const PORT_RATE_PRESETS = ['2.5G', '1G', '10G', '光纤', '虚拟桥接', 'PoE', '管理口']
 
 export const TOPOLOGY_COLORS = [
   { id: 'brand', label: '极光蓝紫', hex: '#6366f1', soft: 'rgba(99, 102, 241, 0.14)', border: 'rgba(99, 102, 241, 0.42)' },
@@ -20,8 +23,9 @@ export const TOPOLOGY_NODE_TYPES = [
   { type: 'switch', label: '交换机', category: '接入与路由', defaultName: '核心交换机', defaultSubtitle: '2.5G / 万兆', defaultColor: 'cyan', iconName: 'Network' },
   { type: 'ap', label: '无线 AP', category: '接入与路由', defaultName: '无线 AP', defaultSubtitle: 'Wi-Fi 6 / 7', defaultColor: 'emerald', iconName: 'Wifi' },
   { type: 'gateway', label: 'GateHome', category: '算力与服务', defaultName: 'GateHome 网关', defaultSubtitle: '反代与远程回家', defaultColor: 'brand', iconName: 'Shield' },
-  { type: 'nas', label: 'NAS 存储', category: '算力与服务', defaultName: 'NAS', defaultSubtitle: '文件与影音中心', defaultColor: 'amber', iconName: 'HardDrive' },
   { type: 'host', label: '虚拟化宿主机', category: '算力与服务', defaultName: 'PVE / ESXi', defaultSubtitle: '虚拟化平台', defaultColor: 'violet', iconName: 'Cpu' },
+  { type: 'vm', label: '虚拟机', category: '算力与服务', defaultName: '虚拟机', defaultSubtitle: 'OpenWrt / Linux / NAS', defaultColor: 'violet', iconName: 'AppWindow' },
+  { type: 'nas', label: 'NAS 存储', category: '算力与服务', defaultName: 'NAS', defaultSubtitle: '文件与影音中心', defaultColor: 'amber', iconName: 'HardDrive' },
   { type: 'server', label: '服务器', category: '算力与服务', defaultName: 'Linux 服务器', defaultSubtitle: '自托管服务', defaultColor: 'emerald', iconName: 'Server' },
   { type: 'docker', label: 'Docker 节点', category: '算力与服务', defaultName: 'Docker 主机', defaultSubtitle: '容器服务集群', defaultColor: 'cyan', iconName: 'Box' },
   { type: 'vps', label: '云端 VPS', category: '算力与服务', defaultName: '云端 VPS', defaultSubtitle: '公网中转节点', defaultColor: 'rose', iconName: 'Cloud' },
@@ -47,15 +51,93 @@ export function getColorMeta(colorId) {
   return TOPOLOGY_COLOR_MAP[colorId] || TOPOLOGY_COLOR_MAP.brand
 }
 
-export function getNodeDimensions(node) {
-  return TOPOLOGY_NODE_SIZES[node?.size === 'compact' ? 'compact' : 'normal']
-}
-
 export function createTopologyId(prefix = 'id') {
   const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID().replace(/-/g, '').slice(0, 10)
     : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
   return `${prefix}_${random}`
+}
+
+export function createDefaultPorts(type) {
+  const mk = (name, rate) => ({ id: createTopologyId('port'), name, rate })
+  switch (type) {
+    case 'modem':
+      return [mk('PON', '光纤'), mk('LAN1', '2.5G'), mk('LAN2', '1G'), mk('IPTV', '1G')]
+    case 'router':
+      return [mk('WAN', '2.5G'), mk('LAN1', '2.5G'), mk('LAN2', '2.5G'), mk('LAN3', '1G')]
+    case 'bypass':
+      return [mk('eth0', '2.5G'), mk('eth1', '2.5G')]
+    case 'switch':
+      return [
+        mk('P1', '2.5G'), mk('P2', '2.5G'), mk('P3', '2.5G'), mk('P4', '2.5G'),
+        mk('P5', '2.5G'), mk('P6', '2.5G'), mk('SFP+1', '10G'), mk('SFP+2', '10G')
+      ]
+    case 'vm':
+      return [mk('eth0', '虚拟桥接'), mk('eth1', '虚拟桥接')]
+    case 'host':
+      return [mk('eno1', '2.5G'), mk('eno2', '2.5G'), mk('vmbr0', '虚拟桥接'), mk('IPMI', '管理口')]
+    case 'nas':
+      return [mk('LAN1', '2.5G'), mk('LAN2', '2.5G')]
+    default:
+      return []
+  }
+}
+
+export function buildNextPort(type, index) {
+  const n = index + 1
+  if (type === 'vm' || type === 'bypass' || type === 'server' || type === 'docker') {
+    return { id: createTopologyId('port'), name: `eth${index}`, rate: type === 'vm' ? '虚拟桥接' : '2.5G' }
+  }
+  if (type === 'switch') {
+    return { id: createTopologyId('port'), name: `P${n}`, rate: '2.5G' }
+  }
+  if (type === 'host') {
+    return { id: createTopologyId('port'), name: `eno${n}`, rate: '2.5G' }
+  }
+  return { id: createTopologyId('port'), name: `LAN${n}`, rate: '2.5G' }
+}
+
+export function resizeNodePorts(node, nextCount) {
+  const clamped = Math.max(0, Math.min(MAX_PORTS_PER_NODE, Math.floor(Number(nextCount) || 0)))
+  const current = Array.isArray(node?.ports) ? [...node.ports] : []
+  if (clamped === current.length) {
+    return { ports: current, removedIds: [] }
+  }
+  if (clamped < current.length) {
+    const kept = current.slice(0, clamped)
+    const removedIds = current.slice(clamped).map(p => p.id)
+    return { ports: kept, removedIds }
+  }
+  while (current.length < clamped) {
+    current.push(buildNextPort(node?.type || 'custom', current.length))
+  }
+  return { ports: current, removedIds: [] }
+}
+
+export function getNodePortLayout(node) {
+  const base = TOPOLOGY_NODE_SIZES[node?.size === 'compact' ? 'compact' : 'normal']
+  const count = Array.isArray(node?.ports) ? node.ports.length : 0
+  if (!count) {
+    return { count: 0, cols: 0, rows: 0, width: base.width, height: base.height, barHeight: 0 }
+  }
+  const rows = count <= 8 ? 1 : (count <= 16 ? 2 : 3)
+  const cols = Math.ceil(count / rows)
+  const slotMinW = node?.size === 'compact' ? 46 : 54
+  const width = Math.max(base.width, cols * slotMinW + 18)
+  const barHeight = rows * 34 + (rows - 1) * 4 + 14
+  return {
+    count,
+    cols,
+    rows,
+    width,
+    height: base.height + barHeight,
+    barHeight
+  }
+}
+
+export function getNodeDimensions(node) {
+  const layout = getNodePortLayout(node)
+  return { width: layout.width, height: layout.height }
 }
 
 export function snapValue(value, enabled, grid = GRID_SIZE) {
@@ -76,6 +158,21 @@ export function getPortPosition(node, port = 'right') {
     default:
       return { x: node.x + width, y: node.y + height / 2 }
   }
+}
+
+export function getInterfacePortPosition(node, interfaceId, side = 'bottom') {
+  const layout = getNodePortLayout(node)
+  if (!layout.count || !interfaceId) return null
+  const idx = node.ports.findIndex(p => p.id === interfaceId)
+  if (idx === -1) return null
+  const col = idx % layout.cols
+  const padX = 8
+  const gapX = 4
+  const innerW = layout.width - padX * 2
+  const slotW = (innerW - (layout.cols - 1) * gapX) / layout.cols
+  const x = node.x + padX + col * (slotW + gapX) + slotW / 2
+  const y = side === 'top' ? node.y : node.y + layout.height
+  return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }
 }
 
 export function getPortVector(port) {
@@ -163,7 +260,7 @@ function polylineMidpoint(points) {
 }
 
 function computeOrthogonalPoints(start, sourcePort, end, targetPort) {
-  const stub = 28
+  const stub = 26
   const sv = getPortVector(sourcePort)
   const tv = getPortVector(targetPort)
   const p1 = { x: start.x + sv.dx * stub, y: start.y + sv.dy * stub }
@@ -218,7 +315,6 @@ export function computePointsEdgePath(start, sourcePort, end, targetPort, style 
     const tv = getPortVector(targetPort)
     const c1 = { x: start.x + sv.dx * dist, y: start.y + sv.dy * dist }
     const c2 = { x: end.x + tv.dx * dist, y: end.y + tv.dy * dist }
-    // Cubic Bezier midpoint at t = 0.5
     const labelX = 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x
     const labelY = 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y
     return {
@@ -237,11 +333,36 @@ export function computePointsEdgePath(start, sourcePort, end, targetPort, style 
   }
 }
 
-export function computeEdgePath(sourceNode, sourcePort, targetNode, targetPort, style = 'orthogonal') {
+export function computeEdgePath(sourceNode, sourcePort, targetNode, targetPort, style = 'orthogonal', sourceInterfaceId = '', targetInterfaceId = '') {
   if (!sourceNode || !targetNode) return { d: '', labelX: 0, labelY: 0 }
-  const start = getPortPosition(sourceNode, sourcePort)
-  const end = getPortPosition(targetNode, targetPort)
-  return computePointsEdgePath(start, sourcePort, end, targetPort, style)
+  const srcDims = getNodeDimensions(sourceNode)
+  const dstDims = getNodeDimensions(targetNode)
+  const srcCy = sourceNode.y + srcDims.height / 2
+  const dstCy = targetNode.y + dstDims.height / 2
+
+  let startPort = sourcePort || 'right'
+  let start = getPortPosition(sourceNode, startPort)
+  if (sourceInterfaceId) {
+    const side = dstCy < srcCy - 24 ? 'top' : 'bottom'
+    const ifacePos = getInterfacePortPosition(sourceNode, sourceInterfaceId, side)
+    if (ifacePos) {
+      start = ifacePos
+      startPort = side
+    }
+  }
+
+  let endPort = targetPort || 'left'
+  let end = getPortPosition(targetNode, endPort)
+  if (targetInterfaceId) {
+    const side = srcCy <= dstCy + 24 ? 'top' : 'bottom'
+    const ifacePos = getInterfacePortPosition(targetNode, targetInterfaceId, side)
+    if (ifacePos) {
+      end = ifacePos
+      endPort = side
+    }
+  }
+
+  return computePointsEdgePath(start, startPort, end, endPort, style)
 }
 
 export function inferOppositePort(port) {
@@ -305,62 +426,81 @@ export function createEmptyCanvas(name = '新网络拓扑', description = '') {
 
 export function createHomeTemplateCanvas(name = '家庭网络示范拓扑') {
   const zWeak = createTopologyId('zone')
+  const zHost = createTopologyId('zone')
   const zRack = createTopologyId('zone')
+
   const nWan = createTopologyId('node')
   const nModem = createTopologyId('node')
-  const nRouter = createTopologyId('node')
+  const nRouterVm = createTopologyId('node')
+  const nNasVm = createTopologyId('node')
   const nSwitch = createTopologyId('node')
   const nGateHome = createTopologyId('node')
-  const nNas = createTopologyId('node')
   const nAp = createTopologyId('node')
+
+  const modemPorts = createDefaultPorts('modem')
+  const routerVmPorts = [
+    { id: createTopologyId('port'), name: 'eth0', rate: '2.5G WAN' },
+    { id: createTopologyId('port'), name: 'eth1', rate: '2.5G LAN' },
+    { id: createTopologyId('port'), name: 'eth2', rate: '管理口' }
+  ]
+  const nasVmPorts = [
+    { id: createTopologyId('port'), name: 'eth0', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'eth1', rate: '2.5G' }
+  ]
+  const switchPorts = [
+    { id: createTopologyId('port'), name: 'P1', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P2', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P3', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P4', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P5', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'SFP+', rate: '10G' }
+  ]
 
   return {
     id: createTopologyId('canvas'),
     name,
-    description: '标准家庭弱电箱 + 书房机柜拓扑示例，可自由拖动修改',
+    description: '含光猫多网口、PVE 虚拟机集群与核心交换机接线映射的家庭网络示例',
     updated_at: new Date().toISOString(),
-    viewport: { x: 40, y: 40, zoom: 0.92 },
+    viewport: { x: 40, y: 40, zoom: 0.85 },
     zones: [
-      { id: zWeak, title: '弱电箱', x: 320, y: 40, width: 580, height: 170, color: 'cyan' },
-      { id: zRack, title: '书房机柜', x: 320, y: 260, width: 840, height: 240, color: 'brand' }
+      { id: zWeak, title: '弱电箱 · 光猫入户', x: 300, y: 20, width: 320, height: 196, color: 'cyan' },
+      { id: zHost, title: 'PVE 宿主机 · 虚拟机集群', x: 240, y: 276, width: 580, height: 200, color: 'violet' },
+      { id: zRack, title: '书房机柜与全屋覆盖', x: 240, y: 536, width: 820, height: 196, color: 'brand' }
     ],
     nodes: [
-      { id: nWan, type: 'internet', name: '千兆宽带', subtitle: '公网 IPv4 / IPv6', ip: 'WAN PPPoE', icon: '', color: 'cyan', size: 'normal', url: '', notes: '运营商入户光纤', x: 20, y: 92 },
-      { id: nModem, type: 'modem', name: '光猫', subtitle: '2.5G 桥接模式', ip: '192.168.100.1', icon: '', color: 'slate', size: 'normal', url: '', notes: '已改桥接，由主路由拨号', x: 350, y: 92 },
-      { id: nRouter, type: 'router', name: '主路由', subtitle: 'OpenWrt · N100', ip: '192.168.1.1', icon: '', color: 'brand', size: 'normal', url: '', notes: 'DHCP + 防火墙 + WireGuard', x: 660, y: 92 },
-      { id: nSwitch, type: 'switch', name: '2.5G 交换机', subtitle: '8 口 2.5G + 10G 光口', ip: '192.168.1.2', icon: '', color: 'cyan', size: 'normal', url: '', notes: '核心汇聚交换机', x: 350, y: 340 },
-      { id: nGateHome, type: 'gateway', name: 'GateHome 网关', subtitle: '反向代理与远程回家', ip: '192.168.1.10', icon: '', color: 'brand', size: 'normal', url: '', notes: '统一域名入口与 TLS 证书', x: 660, y: 292 },
-      { id: nNas, type: 'nas', name: 'NAS 存储', subtitle: '照片 / 影音 / 备份', ip: '192.168.1.20', icon: '', color: 'amber', size: 'normal', url: '', notes: '双 2.5G 链路聚合', x: 660, y: 398 },
-      { id: nAp, type: 'ap', name: '客厅无线 AP', subtitle: 'Wi-Fi 6 / Mesh 主节点', ip: '192.168.1.3', icon: '', color: 'emerald', size: 'normal', url: '', notes: 'PoE 供电覆盖全屋', x: 920, y: 340 }
+      { id: nWan, type: 'internet', name: '千兆宽带', subtitle: '公网 IPv4 / IPv6', ip: 'WAN PPPoE', icon: '', color: 'cyan', size: 'normal', url: '', notes: '运营商入户光纤', x: 20, y: 80, ports: [] },
+      { id: nModem, type: 'modem', name: '光猫 (桥接)', subtitle: '2.5G 桥接模式', ip: '192.168.100.1', icon: '', color: 'slate', size: 'normal', url: '', notes: 'LAN1 2.5G 口直连软路由拨号', x: 340, y: 68, ports: modemPorts },
+      { id: nRouterVm, type: 'vm', name: 'OpenWrt 软路由', subtitle: 'PPPoE 拨号 / DHCP', ip: '192.168.1.1', icon: '', color: 'violet', size: 'normal', url: '', notes: 'PVE 虚拟机：eth0 接光猫，eth1 接交换机', x: 280, y: 324, ports: routerVmPorts },
+      { id: nNasVm, type: 'vm', name: '群晖 NAS', subtitle: '照片 / 影音 / 备份', ip: '192.168.1.20', icon: '', color: 'amber', size: 'normal', url: '', notes: 'PVE 虚拟机：双 2.5G 网口接入交换机', x: 560, y: 324, ports: nasVmPorts },
+      { id: nSwitch, type: 'switch', name: '核心 2.5G 交换机', subtitle: '6 口汇聚交换机', ip: '192.168.1.2', icon: '', color: 'cyan', size: 'normal', url: '', notes: 'P1 接主路由，P2 接 GateHome，P3/P4 接 NAS，P5 接 AP', x: 280, y: 584, ports: switchPorts },
+      { id: nGateHome, type: 'gateway', name: 'GateHome 网关', subtitle: '反向代理与远程回家', ip: '192.168.1.10', icon: '', color: 'brand', size: 'normal', url: '', notes: '统一域名入口与 TLS 证书', x: 700, y: 560, ports: [] },
+      { id: nAp, type: 'ap', name: '客厅无线 AP', subtitle: 'Wi-Fi 6 / Mesh 主节点', ip: '192.168.1.3', icon: '', color: 'emerald', size: 'normal', url: '', notes: 'PoE 供电覆盖全屋', x: 700, y: 656, ports: [] }
     ],
     edges: [
-      { id: createTopologyId('edge'), source: nWan, sourcePort: 'right', target: nModem, targetPort: 'left', label: '光纤入户', style: 'orthogonal', dashed: false, animated: true, color: 'cyan' },
-      { id: createTopologyId('edge'), source: nModem, sourcePort: 'right', target: nRouter, targetPort: 'left', label: '2.5G 拨号', style: 'orthogonal', dashed: false, animated: true, color: 'brand' },
-      { id: createTopologyId('edge'), source: nRouter, sourcePort: 'bottom', target: nSwitch, targetPort: 'top', label: '2.5G 上联', style: 'orthogonal', dashed: false, animated: true, color: 'cyan' },
-      { id: createTopologyId('edge'), source: nSwitch, sourcePort: 'right', target: nGateHome, targetPort: 'left', label: '2.5G', style: 'orthogonal', dashed: false, animated: false, color: 'brand' },
-      { id: createTopologyId('edge'), source: nSwitch, sourcePort: 'right', target: nNas, targetPort: 'left', label: '2.5G', style: 'orthogonal', dashed: false, animated: false, color: 'amber' },
-      { id: createTopologyId('edge'), source: nRouter, sourcePort: 'right', target: nAp, targetPort: 'top', label: 'PoE 千兆', style: 'orthogonal', dashed: true, animated: false, color: 'emerald' }
-    ].map(edge => ({
-      id: edge.id,
-      source: edge.source,
-      source_port: edge.sourcePort,
-      target: edge.target,
-      target_port: edge.targetPort,
-      label: edge.label,
-      style: edge.style,
-      dashed: edge.dashed,
-      animated: edge.animated,
-      color: edge.color
-    }))
+      { id: createTopologyId('edge'), source: nWan, source_port: 'right', source_interface_id: '', target: nModem, target_port: 'left', target_interface_id: modemPorts[0].id, label: '光纤→PON', style: 'orthogonal', dashed: false, animated: true, color: 'cyan' },
+      { id: createTopologyId('edge'), source: nModem, source_port: 'bottom', source_interface_id: modemPorts[1].id, target: nRouterVm, target_port: 'top', target_interface_id: routerVmPorts[0].id, label: 'LAN1→eth0 · 2.5G', style: 'orthogonal', dashed: false, animated: true, color: 'cyan' },
+      { id: createTopologyId('edge'), source: nRouterVm, source_port: 'bottom', source_interface_id: routerVmPorts[1].id, target: nSwitch, target_port: 'top', target_interface_id: switchPorts[0].id, label: 'eth1→P1 · 2.5G', style: 'orthogonal', dashed: false, animated: true, color: 'violet' },
+      { id: createTopologyId('edge'), source: nNasVm, source_port: 'bottom', source_interface_id: nasVmPorts[0].id, target: nSwitch, target_port: 'top', target_interface_id: switchPorts[2].id, label: 'eth0→P3 · 2.5G', style: 'orthogonal', dashed: false, animated: false, color: 'amber' },
+      { id: createTopologyId('edge'), source: nSwitch, source_port: 'right', source_interface_id: switchPorts[1].id, target: nGateHome, target_port: 'left', target_interface_id: '', label: 'P2→GateHome', style: 'orthogonal', dashed: false, animated: false, color: 'brand' },
+      { id: createTopologyId('edge'), source: nSwitch, source_port: 'right', source_interface_id: switchPorts[4].id, target: nAp, target_port: 'left', target_interface_id: '', label: 'P5→无线 AP', style: 'orthogonal', dashed: true, animated: false, color: 'emerald' }
+    ]
   }
 }
 
 export function duplicateCanvas(source) {
   const nodeIdMap = new Map()
+  const portIdMap = new Map()
   const nodes = (source.nodes || []).map(node => {
     const nextId = createTopologyId('node')
     nodeIdMap.set(node.id, nextId)
-    return { ...node, id: nextId }
+    const ports = Array.isArray(node.ports)
+      ? node.ports.map(p => {
+          const nextPortId = createTopologyId('port')
+          portIdMap.set(`${node.id}:${p.id}`, nextPortId)
+          return { ...p, id: nextPortId }
+        })
+      : []
+    return { ...node, id: nextId, ports }
   })
   const zones = (source.zones || []).map(zone => ({
     ...zone,
@@ -372,7 +512,9 @@ export function duplicateCanvas(source) {
       ...edge,
       id: createTopologyId('edge'),
       source: nodeIdMap.get(edge.source),
-      target: nodeIdMap.get(edge.target)
+      target: nodeIdMap.get(edge.target),
+      source_interface_id: edge.source_interface_id ? (portIdMap.get(`${edge.source}:${edge.source_interface_id}`) || '') : '',
+      target_interface_id: edge.target_interface_id ? (portIdMap.get(`${edge.target}:${edge.target_interface_id}`) || '') : ''
     }))
 
   const baseName = String(source.name || '拓扑图').trim()

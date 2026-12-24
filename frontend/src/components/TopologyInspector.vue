@@ -3,7 +3,10 @@
     <header class="topo-inspector-head">
       <div class="topo-inspector-title-group">
         <span class="topo-inspector-kicker">{{ panelKicker }}</span>
-        <h2>{{ panelTitle }}</h2>
+        <div class="topo-inspector-title-row">
+          <h2>{{ panelTitle }}</h2>
+          <span v-if="selectedNode?.type === 'vm'" class="topo-vm-badge">VM</span>
+        </div>
       </div>
       <button type="button" class="topo-icon-btn" aria-label="关闭属性面板" @click="emit('close')">
         <X :size="16" />
@@ -21,7 +24,7 @@
               type="text"
               maxlength="64"
               :value="selectedNode.name"
-              placeholder="例如：主路由 / 群晖 NAS"
+              placeholder="例如：主路由 / 群晖 NAS / OpenWrt VM"
               @input="emit('update-node', { name: $event.target.value })"
               @change="emit('commit-history')"
             />
@@ -79,6 +82,123 @@
               @change="emit('commit-history')"
             />
           </div>
+
+          <!-- ==================== PORT PANEL & WIRING MAPPING ==================== -->
+          <section class="topo-ports-section" aria-label="物理与虚拟网口配置">
+            <div class="topo-ports-head">
+              <span class="topo-section-label">网口数量与对应设备</span>
+              <span v-if="nodePorts.length" class="topo-ports-stat mono">
+                {{ linkedPortCount }}/{{ nodePorts.length }} 已插线
+              </span>
+            </div>
+
+            <div class="topo-port-stepper-row">
+              <div class="topo-stepper" role="group" aria-label="调节网口数量">
+                <button
+                  type="button"
+                  class="topo-step-btn"
+                  :disabled="nodePorts.length <= 0"
+                  aria-label="减少一个网口"
+                  @click="emit('resize-ports', nodePorts.length - 1)"
+                >
+                  −
+                </button>
+                <input
+                  id="topo-port-count"
+                  type="number"
+                  min="0"
+                  :max="MAX_PORTS_PER_NODE"
+                  class="topo-step-input mono"
+                  aria-label="网口数量"
+                  :value="nodePorts.length"
+                  @change="emit('resize-ports', Number($event.target.value))"
+                />
+                <button
+                  type="button"
+                  class="topo-step-btn"
+                  :disabled="nodePorts.length >= MAX_PORTS_PER_NODE"
+                  aria-label="增加一个网口"
+                  @click="emit('resize-ports', nodePorts.length + 1)"
+                >
+                  +
+                </button>
+              </div>
+              <button
+                v-if="hasDefaultPreset"
+                type="button"
+                class="btn btn-ghost btn-sm"
+                title="套用该设备类型的推荐网口数量与名称"
+                @click="emit('reset-default-ports')"
+              >
+                推荐预设
+              </button>
+            </div>
+
+            <div v-if="nodePorts.length" class="topo-port-editor-list">
+              <div
+                v-for="port in nodePorts"
+                :key="port.id"
+                class="topo-port-card"
+                :class="{ highlighted: isPortEdgeHighlighted(port.id) }"
+                @mouseenter="onPortRowEnter(port.id)"
+                @mouseleave="emit('hover-edge', null)"
+              >
+                <div class="topo-port-card-top">
+                  <span
+                    class="topo-port-dot"
+                    :class="{ linked: Boolean(portMappingMap.get(port.id)) }"
+                    :style="portDotStyle(port.id)"
+                  />
+                  <input
+                    type="text"
+                    maxlength="24"
+                    class="topo-port-name-input mono"
+                    :value="port.name"
+                    aria-label="网口名称"
+                    placeholder="如 LAN1 / eth0"
+                    @input="emit('update-port', { portId: port.id, patch: { name: $event.target.value }, commit: false })"
+                    @change="emit('commit-history')"
+                  />
+                  <input
+                    type="text"
+                    maxlength="24"
+                    list="topo-port-rate-presets"
+                    class="topo-port-rate-input mono"
+                    :value="port.rate || ''"
+                    aria-label="网口速率或介质"
+                    placeholder="速率"
+                    @input="emit('update-port', { portId: port.id, patch: { rate: $event.target.value }, commit: false })"
+                    @change="emit('commit-history')"
+                  />
+                </div>
+                <select
+                  class="topo-port-peer-select"
+                  :aria-label="`网口 ${port.name} 对应连接设备`"
+                  :value="currentPortTargetValue(port.id)"
+                  @change="onPortTargetChange(port.id, $event.target.value)"
+                >
+                  <option value="">— 空闲未连接 —</option>
+                  <optgroup v-for="other in otherNodes" :key="other.id" :label="other.name">
+                    <option
+                      v-for="op in (other.ports || [])"
+                      :key="`${other.id}|${op.id}`"
+                      :value="`${other.id}|${op.id}`"
+                    >
+                      {{ other.name }} · {{ op.name }}{{ op.rate ? ` (${op.rate})` : '' }}{{ isRemotePortOccupied(other.id, op.id, port.id) ? ' [已接]' : '' }}
+                    </option>
+                    <option :value="`${other.id}|`">
+                      {{ other.name }}（整机接入）
+                    </option>
+                  </optgroup>
+                </select>
+              </div>
+            </div>
+            <p v-else class="topo-port-empty-tip">当前为简洁卡片（0 网口），点击 + 可为设备添加物理或虚拟网口面板。</p>
+
+            <datalist id="topo-port-rate-presets">
+              <option v-for="r in PORT_RATE_PRESETS" :key="r" :value="r" />
+            </datalist>
+          </section>
 
           <div class="topo-field">
             <label>设备图标</label>
@@ -170,8 +290,57 @@
               <component :is="resolveNodeIcon(selectedNode.type)" v-else :size="24" />
             </div>
             <div class="topo-view-hero-text">
-              <h3>{{ selectedNode.name }}</h3>
+              <div class="topo-view-hero-head">
+                <h3>{{ selectedNode.name }}</h3>
+                <span v-if="selectedNode.type === 'vm'" class="topo-vm-badge">VM</span>
+              </div>
               <p>{{ selectedNode.subtitle || nodeTypeLabel(selectedNode.type) }}</p>
+            </div>
+          </div>
+
+          <!-- Port Mapping Table in Browse Mode -->
+          <div v-if="nodePorts.length" class="topo-links-section">
+            <div class="topo-ports-head">
+              <span class="topo-section-label">网口接线对照表</span>
+              <span class="topo-ports-stat mono">{{ linkedPortCount }}/{{ nodePorts.length }} 已插线</span>
+            </div>
+            <div class="topo-port-view-list">
+              <button
+                v-for="port in nodePorts"
+                :key="port.id"
+                type="button"
+                class="topo-port-view-row"
+                :class="{
+                  linked: Boolean(portMappingMap.get(port.id)),
+                  highlighted: isPortEdgeHighlighted(port.id)
+                }"
+                :disabled="!portMappingMap.get(port.id)"
+                @mouseenter="onPortRowEnter(port.id)"
+                @mouseleave="emit('hover-edge', null)"
+                @click="portMappingMap.get(port.id) && emit('focus-node', portMappingMap.get(port.id).peerNode.id)"
+              >
+                <div class="topo-port-view-top">
+                  <span class="topo-port-view-name mono">
+                    <span
+                      class="topo-port-dot"
+                      :class="{ linked: Boolean(portMappingMap.get(port.id)) }"
+                      :style="portDotStyle(port.id)"
+                    />
+                    {{ port.name }}
+                  </span>
+                  <span v-if="port.rate" class="topo-port-rate-pill mono">{{ port.rate }}</span>
+                </div>
+                <div class="topo-port-view-peer">
+                  <template v-if="portMappingMap.get(port.id)">
+                    <span class="topo-link-dir">→</span>
+                    <strong>{{ portMappingMap.get(port.id).peerNode.name }}</strong>
+                    <span v-if="portMappingMap.get(port.id).peerPort" class="topo-link-tag mono">
+                      {{ portMappingMap.get(port.id).peerPort.name }}
+                    </span>
+                  </template>
+                  <span v-else class="topo-port-idle">空闲未接线</span>
+                </div>
+              </button>
             </div>
           </div>
 
@@ -212,6 +381,8 @@
                 :key="item.edge.id"
                 type="button"
                 class="topo-link-row"
+                @mouseenter="emit('hover-edge', item.edge.id)"
+                @mouseleave="emit('hover-edge', null)"
                 @click="emit('focus-node', item.peer.id)"
               >
                 <span class="topo-link-dir">{{ item.direction === 'out' ? '→' : '←' }}</span>
@@ -226,9 +397,9 @@
       <!-- ==================== EDGE SELECTED ==================== -->
       <template v-else-if="selection?.kind === 'edge' && selectedEdge">
         <div class="topo-edge-summary">
-          <span class="topo-edge-end">{{ edgeSourceName }}</span>
+          <span class="topo-edge-end">{{ edgeSourceDisplay }}</span>
           <ArrowRight :size="14" class="topo-edge-arrow" />
-          <span class="topo-edge-end">{{ edgeTargetName }}</span>
+          <span class="topo-edge-end">{{ edgeTargetDisplay }}</span>
         </div>
 
         <template v-if="editMode">
@@ -239,10 +410,41 @@
               type="text"
               maxlength="48"
               :value="selectedEdge.label || ''"
-              placeholder="例如：2.5G 光口 / 千兆网线 / WireGuard"
+              placeholder="例如：LAN1→eth0 · 2.5G"
               @input="emit('update-edge', { label: $event.target.value })"
               @change="emit('commit-history')"
             />
+          </div>
+
+          <div v-if="edgeSourceNode?.ports?.length || edgeTargetNode?.ports?.length" class="topo-field-row">
+            <div class="topo-field">
+              <label for="topo-edge-src-iface">起点网口</label>
+              <select
+                id="topo-edge-src-iface"
+                :value="selectedEdge.source_interface_id || ''"
+                :disabled="!edgeSourceNode?.ports?.length"
+                @change="emit('update-edge', { source_interface_id: $event.target.value }, true)"
+              >
+                <option value="">整机侧边锚点</option>
+                <option v-for="p in (edgeSourceNode?.ports || [])" :key="p.id" :value="p.id">
+                  {{ p.name }}{{ p.rate ? ` (${p.rate})` : '' }}
+                </option>
+              </select>
+            </div>
+            <div class="topo-field">
+              <label for="topo-edge-dst-iface">终点网口</label>
+              <select
+                id="topo-edge-dst-iface"
+                :value="selectedEdge.target_interface_id || ''"
+                :disabled="!edgeTargetNode?.ports?.length"
+                @change="emit('update-edge', { target_interface_id: $event.target.value }, true)"
+              >
+                <option value="">整机侧边锚点</option>
+                <option v-for="p in (edgeTargetNode?.ports || [])" :key="p.id" :value="p.id">
+                  {{ p.name }}{{ p.rate ? ` (${p.rate})` : '' }}
+                </option>
+              </select>
+            </div>
           </div>
 
           <div class="topo-field">
@@ -261,8 +463,8 @@
             </div>
           </div>
 
-          <div class="topo-field-row">
-            <div class="topo-field">
+          <div v-if="!selectedEdge.source_interface_id || !selectedEdge.target_interface_id" class="topo-field-row">
+            <div v-if="!selectedEdge.source_interface_id" class="topo-field">
               <label for="topo-edge-src-port">起点锚点</label>
               <select
                 id="topo-edge-src-port"
@@ -275,7 +477,7 @@
                 <option value="left">左</option>
               </select>
             </div>
-            <div class="topo-field">
+            <div v-if="!selectedEdge.target_interface_id" class="topo-field">
               <label for="topo-edge-dst-port">终点锚点</label>
               <select
                 id="topo-edge-dst-port"
@@ -362,7 +564,7 @@
               type="text"
               maxlength="64"
               :value="selectedZone.title"
-              placeholder="例如：弱电箱 / 书房机柜 / 云端"
+              placeholder="例如：弱电箱 / PVE 宿主机 / 书房机柜"
               @input="emit('update-zone', { title: $event.target.value })"
               @change="emit('commit-history')"
             />
@@ -525,6 +727,7 @@
 <script setup>
 import { computed } from 'vue'
 import {
+  AppWindow,
   ArrowLeftRight,
   ArrowRight,
   Box,
@@ -551,10 +754,13 @@ import {
   X
 } from 'lucide-vue-next'
 import {
+  MAX_PORTS_PER_NODE,
+  PORT_RATE_PRESETS,
   TOPOLOGY_COLORS,
   TOPOLOGY_EDGE_STYLES,
   TOPOLOGY_NODE_TYPE_MAP,
   TOPOLOGY_NODE_TYPES,
+  createDefaultPorts,
   getColorMeta
 } from '@/api/topology'
 import { copyText as copyToClipboard } from '@/api/clipboard'
@@ -565,7 +771,8 @@ const props = defineProps({
   canvas: { type: Object, default: null },
   canvasCount: { type: Number, default: 1 },
   selection: { type: Object, default: null },
-  editMode: { type: Boolean, default: false }
+  editMode: { type: Boolean, default: false },
+  hoveredEdgeId: { type: String, default: null }
 })
 
 const emit = defineEmits([
@@ -583,12 +790,18 @@ const emit = defineEmits([
   'duplicate-canvas',
   'export-canvas',
   'import-canvas',
-  'delete-canvas'
+  'delete-canvas',
+  'resize-ports',
+  'reset-default-ports',
+  'update-port',
+  'connect-port',
+  'hover-edge'
 ])
 
 const toast = useToast()
 
 const ICON_COMPONENTS = {
+  AppWindow,
   Globe,
   Radio,
   Router,
@@ -621,8 +834,49 @@ const selectedZone = computed(() => {
   return props.canvas.zones.find(z => z.id === props.selection.id) || null
 })
 
+const nodePorts = computed(() => Array.isArray(selectedNode.value?.ports) ? selectedNode.value.ports : [])
+
+const hasDefaultPreset = computed(() => {
+  if (!selectedNode.value) return false
+  return createDefaultPorts(selectedNode.value.type).length > 0
+})
+
+const otherNodes = computed(() => {
+  if (!selectedNode.value || !props.canvas) return []
+  return props.canvas.nodes.filter(n => n.id !== selectedNode.value.id)
+})
+
+const portMappingMap = computed(() => {
+  const map = new Map()
+  if (!selectedNode.value || !props.canvas) return map
+  const nodeMap = new Map(props.canvas.nodes.map(n => [n.id, n]))
+  const nid = selectedNode.value.id
+  for (const edge of props.canvas.edges) {
+    if (edge.source === nid && edge.source_interface_id) {
+      const peerNode = nodeMap.get(edge.target)
+      if (!peerNode) continue
+      const peerPort = (peerNode.ports || []).find(p => p.id === edge.target_interface_id) || null
+      map.set(edge.source_interface_id, { edge, peerNode, peerPort })
+    } else if (edge.target === nid && edge.target_interface_id) {
+      const peerNode = nodeMap.get(edge.source)
+      if (!peerNode) continue
+      const peerPort = (peerNode.ports || []).find(p => p.id === edge.source_interface_id) || null
+      map.set(edge.target_interface_id, { edge, peerNode, peerPort })
+    }
+  }
+  return map
+})
+
+const linkedPortCount = computed(() => {
+  let n = 0
+  for (const p of nodePorts.value) {
+    if (portMappingMap.value.has(p.id)) n++
+  }
+  return n
+})
+
 const panelKicker = computed(() => {
-  if (selectedNode.value) return props.editMode ? '编辑设备节点' : '设备详情'
+  if (selectedNode.value) return props.editMode ? '编辑设备与网口' : '设备详情'
   if (selectedEdge.value) return props.editMode ? '编辑连接链路' : '链路详情'
   if (selectedZone.value) return props.editMode ? '编辑区域分组' : '区域信息'
   return '画布方案'
@@ -644,14 +898,28 @@ const nodeAccentStyle = computed(() => {
   }
 })
 
-const edgeSourceName = computed(() => {
-  if (!selectedEdge.value || !props.canvas) return ''
-  return props.canvas.nodes.find(n => n.id === selectedEdge.value.source)?.name || '未知节点'
+const edgeSourceNode = computed(() => {
+  if (!selectedEdge.value || !props.canvas) return null
+  return props.canvas.nodes.find(n => n.id === selectedEdge.value.source) || null
 })
 
-const edgeTargetName = computed(() => {
-  if (!selectedEdge.value || !props.canvas) return ''
-  return props.canvas.nodes.find(n => n.id === selectedEdge.value.target)?.name || '未知节点'
+const edgeTargetNode = computed(() => {
+  if (!selectedEdge.value || !props.canvas) return null
+  return props.canvas.nodes.find(n => n.id === selectedEdge.value.target) || null
+})
+
+const edgeSourceDisplay = computed(() => {
+  const node = edgeSourceNode.value
+  if (!node) return '未知节点'
+  const iface = (node.ports || []).find(p => p.id === selectedEdge.value?.source_interface_id)
+  return iface ? `${node.name} (${iface.name})` : node.name
+})
+
+const edgeTargetDisplay = computed(() => {
+  const node = edgeTargetNode.value
+  if (!node) return '未知节点'
+  const iface = (node.ports || []).find(p => p.id === selectedEdge.value?.target_interface_id)
+  return iface ? `${node.name} (${iface.name})` : node.name
 })
 
 const connectedLinks = computed(() => {
@@ -679,6 +947,53 @@ function nodeTypeLabel(type) {
   return (TOPOLOGY_NODE_TYPE_MAP[type] || TOPOLOGY_NODE_TYPE_MAP.custom).label
 }
 
+function currentPortTargetValue(portId) {
+  const mapping = portMappingMap.value.get(portId)
+  if (!mapping) return ''
+  return `${mapping.peerNode.id}|${mapping.peerPort?.id || ''}`
+}
+
+function isRemotePortOccupied(remoteNodeId, remotePortId, localPortId) {
+  if (!props.canvas || !selectedNode.value) return false
+  const localNodeId = selectedNode.value.id
+  return props.canvas.edges.some(e => {
+    const isSelfEdge =
+      (e.source === localNodeId && e.source_interface_id === localPortId) ||
+      (e.target === localNodeId && e.target_interface_id === localPortId)
+    if (isSelfEdge) return false
+    return (
+      (e.source === remoteNodeId && e.source_interface_id === remotePortId) ||
+      (e.target === remoteNodeId && e.target_interface_id === remotePortId)
+    )
+  })
+}
+
+function onPortTargetChange(portId, rawValue) {
+  if (!rawValue) {
+    emit('connect-port', { portId, targetNodeId: '', targetPortId: '' })
+    return
+  }
+  const [targetNodeId, targetPortId = ''] = rawValue.split('|')
+  emit('connect-port', { portId, targetNodeId, targetPortId })
+}
+
+function portDotStyle(portId) {
+  const mapping = portMappingMap.value.get(portId)
+  if (!mapping) return {}
+  const hex = getColorMeta(mapping.edge.color).hex
+  return { '--dot-color': hex }
+}
+
+function isPortEdgeHighlighted(portId) {
+  const mapping = portMappingMap.value.get(portId)
+  return Boolean(mapping && props.hoveredEdgeId && mapping.edge.id === props.hoveredEdgeId)
+}
+
+function onPortRowEnter(portId) {
+  const mapping = portMappingMap.value.get(portId)
+  emit('hover-edge', mapping ? mapping.edge.id : null)
+}
+
 function onNodeTypeChange(nextType) {
   const meta = TOPOLOGY_NODE_TYPE_MAP[nextType]
   const patch = { type: nextType }
@@ -700,7 +1015,7 @@ async function copyText(text) {
 
 <style scoped>
 .topo-inspector {
-  width: 312px;
+  width: 320px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -725,6 +1040,12 @@ async function copyText(text) {
   min-width: 0;
 }
 
+.topo-inspector-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .topo-inspector-kicker {
   display: block;
   font-size: 10.5px;
@@ -741,6 +1062,22 @@ async function copyText(text) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.topo-vm-badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(168, 85, 247, 0.18);
+  border: 1px solid rgba(168, 85, 247, 0.42);
+  color: #c084fc;
+  flex-shrink: 0;
+}
+
+.theme-light .topo-vm-badge {
+  color: #7e22ce;
 }
 
 .topo-icon-btn {
@@ -810,6 +1147,239 @@ async function copyText(text) {
 .topo-field textarea {
   resize: vertical;
   min-height: 68px;
+}
+
+/* ==================== Ports & Wiring Section ==================== */
+.topo-ports-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px;
+  border-radius: var(--radius-md);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+}
+
+.topo-ports-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topo-ports-stat {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand-cyan);
+}
+
+.topo-port-stepper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topo-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topo-step-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--transition-smooth);
+}
+
+.topo-step-btn:hover:not(:disabled) {
+  border-color: var(--brand);
+  color: var(--brand-light);
+}
+
+.topo-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.topo-step-input {
+  width: 48px;
+  height: 28px;
+  text-align: center;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.topo-port-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.topo-port-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topo-port-card.highlighted {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.16);
+}
+
+.topo-port-card-top {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) 82px;
+  align-items: center;
+  gap: 6px;
+}
+
+.topo-port-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.topo-port-dot.linked {
+  background: var(--dot-color, var(--brand));
+  opacity: 1;
+  box-shadow: 0 0 7px var(--dot-color, var(--brand));
+}
+
+.topo-port-name-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.topo-port-rate-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--brand-cyan);
+  font-size: 11px;
+}
+
+.topo-port-peer-select {
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.topo-port-empty-tip {
+  font-size: 11px;
+  color: var(--faint);
+  line-height: 1.45;
+}
+
+/* Browse-mode Port Table */
+.topo-port-view-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.topo-port-view-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+  text-align: left;
+  transition: var(--transition-smooth);
+}
+
+.topo-port-view-row.linked:hover,
+.topo-port-view-row.highlighted {
+  border-color: var(--card-border-hover);
+  background: var(--card-hover-bg);
+}
+
+.topo-port-view-row:disabled {
+  cursor: default;
+  opacity: 0.78;
+}
+
+.topo-port-view-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.topo-port-view-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.topo-port-rate-pill {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(6, 182, 212, 0.14);
+  color: var(--brand-cyan);
+  font-weight: 600;
+}
+
+.topo-port-view-peer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.topo-port-view-peer strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.topo-port-idle {
+  font-size: 11px;
+  color: var(--faint);
 }
 
 .topo-icon-picker-row {
@@ -935,7 +1505,7 @@ async function copyText(text) {
   border-radius: var(--radius-sm);
   background: var(--strip-bg);
   border: 1px solid var(--line);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -977,6 +1547,12 @@ async function copyText(text) {
 
 .topo-view-hero-text {
   min-width: 0;
+}
+
+.topo-view-hero-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .topo-view-hero-text h3 {
@@ -1174,7 +1750,7 @@ async function copyText(text) {
 
 @media (max-width: 1320px) {
   .topo-inspector {
-    width: 268px;
+    width: 278px;
   }
 }
 
@@ -1184,7 +1760,7 @@ async function copyText(text) {
     top: 0;
     right: 0;
     bottom: 0;
-    width: min(300px, 85vw);
+    width: min(312px, 88vw);
     box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35);
     z-index: 35;
   }
@@ -1195,7 +1771,7 @@ async function copyText(text) {
     position: fixed;
     inset: auto 0 0 0;
     width: 100%;
-    max-height: 60dvh;
+    max-height: 62dvh;
     border-left: none;
     border-top: 1px solid var(--line);
     border-radius: 16px 16px 0 0;

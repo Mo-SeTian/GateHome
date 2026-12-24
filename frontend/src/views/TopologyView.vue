@@ -235,12 +235,16 @@
                 :d="item.d"
                 class="topo-edge-hit"
                 @pointerdown.stop="selectEdge(item.edge.id)"
+                @pointerenter="hoveredEdgeId = item.edge.id"
+                @pointerleave="hoveredEdgeId === item.edge.id && (hoveredEdgeId = null)"
               />
               <path
                 :d="item.d"
                 class="topo-edge-path"
                 :class="{
                   selected: isSelected('edge', item.edge.id),
+                  highlighted: hoveredEdgeId === item.edge.id,
+                  dimmed: Boolean(hoveredEdgeId && hoveredEdgeId !== item.edge.id),
                   dashed: item.edge.dashed,
                   animated: item.edge.animated
                 }"
@@ -262,13 +266,19 @@
             :key="'lbl-' + item.edge.id"
             type="button"
             class="topo-edge-label mono"
-            :class="{ selected: isSelected('edge', item.edge.id) }"
+            :class="{
+              selected: isSelected('edge', item.edge.id),
+              highlighted: hoveredEdgeId === item.edge.id,
+              dimmed: Boolean(hoveredEdgeId && hoveredEdgeId !== item.edge.id)
+            }"
             :style="{
               left: item.labelX + 'px',
               top: item.labelY + 'px',
               '--edge-color': item.colorHex
             }"
             @pointerdown.stop="selectEdge(item.edge.id)"
+            @pointerenter="hoveredEdgeId = item.edge.id"
+            @pointerleave="hoveredEdgeId === item.edge.id && (hoveredEdgeId = null)"
           >
             {{ item.edge.label }}
           </button>
@@ -281,6 +291,7 @@
             :class="[
               node.size === 'compact' ? 'is-compact' : 'is-normal',
               {
+                'has-ports': Boolean(node.ports?.length),
                 selected: isSelected('node', node.id),
                 editable: editMode,
                 'connect-target': hoverTargetNodeId === node.id
@@ -292,29 +303,63 @@
             @pointerleave="onNodePointerLeave(node.id)"
             @dblclick.stop="editMode && startInlineRename('node', node.id, node.name)"
           >
-            <div class="topo-node-accent" />
-            <div class="topo-node-icon">
-              <img v-if="node.icon" :src="routeImageUrl(node.icon)" alt="" width="24" height="24" draggable="false" />
-              <component :is="resolveNodeIcon(node.type)" v-else :size="node.size === 'compact' ? 18 : 20" />
-            </div>
-            <div class="topo-node-content">
-              <input
-                v-if="inlineEdit?.kind === 'node' && inlineEdit.id === node.id"
-                ref="inlineInputRef"
-                v-model="inlineEdit.value"
-                type="text"
-                maxlength="64"
-                class="topo-inline-input"
-                @pointerdown.stop
-                @keydown.enter.prevent="commitInlineRename"
-                @keydown.esc.prevent="cancelInlineRename"
-                @blur="commitInlineRename"
-              />
-              <div v-else class="topo-node-name" :title="node.name">{{ node.name }}</div>
-              <div v-if="node.subtitle && node.size !== 'compact'" class="topo-node-sub" :title="node.subtitle">
-                {{ node.subtitle }}
+            <div class="topo-node-main">
+              <div class="topo-node-accent" />
+              <div class="topo-node-icon">
+                <img v-if="node.icon" :src="routeImageUrl(node.icon)" alt="" width="24" height="24" draggable="false" />
+                <component :is="resolveNodeIcon(node.type)" v-else :size="node.size === 'compact' ? 18 : 20" />
               </div>
-              <div v-if="node.ip" class="topo-node-ip mono" :title="node.ip">{{ node.ip }}</div>
+              <div class="topo-node-content">
+                <input
+                  v-if="inlineEdit?.kind === 'node' && inlineEdit.id === node.id"
+                  ref="inlineInputRef"
+                  v-model="inlineEdit.value"
+                  type="text"
+                  maxlength="64"
+                  class="topo-inline-input"
+                  @pointerdown.stop
+                  @keydown.enter.prevent="commitInlineRename"
+                  @keydown.esc.prevent="cancelInlineRename"
+                  @blur="commitInlineRename"
+                />
+                <div v-else class="topo-node-name-row">
+                  <span class="topo-node-name" :title="node.name">{{ node.name }}</span>
+                  <span v-if="node.type === 'vm'" class="topo-node-vm-badge">VM</span>
+                </div>
+                <div v-if="node.subtitle && node.size !== 'compact'" class="topo-node-sub" :title="node.subtitle">
+                  {{ node.subtitle }}
+                </div>
+                <div v-if="node.ip || node.ports?.length" class="topo-node-ip mono" :title="node.ip">
+                  {{ [node.ip, node.ports?.length ? `${node.ports.length}口` : ''].filter(Boolean).join(' · ') }}
+                </div>
+              </div>
+            </div>
+
+            <!-- Device Interface Port Strip -->
+            <div
+              v-if="node.ports?.length"
+              class="topo-port-bar"
+              :style="{ gridTemplateColumns: `repeat(${getNodePortLayout(node).cols}, minmax(0, 1fr))` }"
+            >
+              <button
+                v-for="iface in node.ports"
+                :key="iface.id"
+                type="button"
+                class="topo-port-slot"
+                :class="{
+                  linked: Boolean(getPortMapping(node.id, iface.id)),
+                  highlighted: isInterfaceHighlighted(node.id, iface.id),
+                  'drop-target': hoverTargetIface?.nodeId === node.id && hoverTargetIface?.portId === iface.id
+                }"
+                :style="interfaceSlotStyle(node.id, iface.id, node.color)"
+                :title="interfaceSlotTitle(node, iface)"
+                @pointerdown.stop="onInterfacePortPointerDown($event, node, iface)"
+                @pointerenter="onInterfacePortEnter(node, iface)"
+                @pointerleave="onInterfacePortLeave(node.id, iface.id)"
+              >
+                <span class="topo-port-led" />
+                <span class="topo-port-lbl mono">{{ iface.name }}</span>
+              </button>
             </div>
 
             <!-- 4 Directional Connection Ports (Edit Mode) -->
@@ -380,9 +425,18 @@
           </button>
         </div>
 
+        <!-- Port Mapping Hover Tooltip -->
+        <div v-if="hoveredPortTooltip" class="topo-port-tooltip">
+          <span>{{ hoveredPortTooltip.prefix }}</span>
+          <code class="mono">{{ hoveredPortTooltip.source }}</code>
+          <span v-if="hoveredPortTooltip.target">⇄</span>
+          <code v-if="hoveredPortTooltip.target" class="mono">{{ hoveredPortTooltip.target }}</code>
+          <span v-if="hoveredPortTooltip.suffix" class="topo-port-tooltip-muted">{{ hoveredPortTooltip.suffix }}</span>
+        </div>
+
         <!-- Subtle Contextual Hint Pill in Edit Mode -->
-        <div v-if="editMode && activeCanvas?.nodes.length" class="topo-edit-hint">
-          <span>双击改名 · 悬停节点圆点拖出连线 · 滚轮缩放 · Ctrl+S 保存</span>
+        <div v-else-if="editMode && activeCanvas?.nodes.length" class="topo-edit-hint">
+          <span>双击改名 · 拖网口槽或边缘圆点连线 · 滚轮缩放 · Ctrl+S 保存</span>
         </div>
       </section>
 
@@ -393,6 +447,7 @@
         :canvas-count="canvases.length"
         :selection="selection"
         :edit-mode="editMode"
+        :hovered-edge-id="hoveredEdgeId"
         @close="inspectorOpen = false"
         @update-node="updateSelectedNode"
         @update-edge="updateSelectedEdge"
@@ -408,6 +463,11 @@
         @export-canvas="exportActiveCanvas"
         @import-canvas="triggerImportFile"
         @delete-canvas="deleteActiveCanvas"
+        @resize-ports="resizeSelectedNodePorts"
+        @reset-default-ports="resetSelectedNodeDefaultPorts"
+        @update-port="updateSelectedNodePort"
+        @connect-port="connectSelectedNodePort"
+        @hover-edge="hoveredEdgeId = $event"
       />
     </div>
 
@@ -491,6 +551,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import {
+  AppWindow,
   Box,
   Cloud,
   Cpu,
@@ -537,16 +598,20 @@ import {
   computeEdgePath,
   computeFitViewport,
   computePointsEdgePath,
+  createDefaultPorts,
   createEmptyCanvas,
   createHomeTemplateCanvas,
   createTopologyId,
   duplicateCanvas,
   exportCanvasToJSON,
   getColorMeta,
+  getInterfacePortPosition,
   getNodeDimensions,
+  getNodePortLayout,
   getPortPosition,
   inferOppositePort,
   parseImportedCanvasJSON,
+  resizeNodePorts,
   snapValue
 } from '@/api/topology'
 import IconPickerModal from '@/components/IconPickerModal.vue'
@@ -559,6 +624,7 @@ const PORTS = ['top', 'right', 'bottom', 'left']
 const PORT_LABELS = { top: '顶', right: '右', bottom: '底', left: '左' }
 
 const ICON_COMPONENTS = {
+  AppWindow,
   Globe,
   Radio,
   Router,
@@ -631,6 +697,9 @@ const MAX_HISTORY = 50
 const interaction = ref(null)
 const hoverTargetNodeId = ref(null)
 const hoverTargetPort = ref(null)
+const hoverTargetIface = ref(null)
+const hoveredEdgeId = ref(null)
+const hoveredPortTooltip = ref(null)
 const guides = ref({ x: null, y: null })
 
 const activeCanvas = computed(() => canvases.value.find(c => c.id === activeCanvasId.value) || canvases.value[0] || null)
@@ -658,6 +727,26 @@ const worldTransformStyle = computed(() => ({
   transform: `translate3d(${viewport.value.x}px, ${viewport.value.y}px, 0) scale(${viewport.value.zoom})`
 }))
 
+const portEdgeIndex = computed(() => {
+  const map = new Map()
+  if (!activeCanvas.value) return map
+  const nodeMap = new Map(activeCanvas.value.nodes.map(n => [n.id, n]))
+  for (const edge of activeCanvas.value.edges) {
+    const srcNode = nodeMap.get(edge.source)
+    const dstNode = nodeMap.get(edge.target)
+    if (!srcNode || !dstNode) continue
+    if (edge.source_interface_id) {
+      const peerPort = (dstNode.ports || []).find(p => p.id === edge.target_interface_id) || null
+      map.set(`${edge.source}:${edge.source_interface_id}`, { edge, peerNode: dstNode, peerPort })
+    }
+    if (edge.target_interface_id) {
+      const peerPort = (srcNode.ports || []).find(p => p.id === edge.source_interface_id) || null
+      map.set(`${edge.target}:${edge.target_interface_id}`, { edge, peerNode: srcNode, peerPort })
+    }
+  }
+  return map
+})
+
 const renderedEdges = computed(() => {
   if (!activeCanvas.value) return []
   const nodeMap = new Map(activeCanvas.value.nodes.map(n => [n.id, n]))
@@ -666,7 +755,15 @@ const renderedEdges = computed(() => {
     const src = nodeMap.get(edge.source)
     const dst = nodeMap.get(edge.target)
     if (!src || !dst) continue
-    const geom = computeEdgePath(src, edge.source_port, dst, edge.target_port, edge.style || 'orthogonal')
+    const geom = computeEdgePath(
+      src,
+      edge.source_port,
+      dst,
+      edge.target_port,
+      edge.style || 'orthogonal',
+      edge.source_interface_id || '',
+      edge.target_interface_id || ''
+    )
     list.push({
       edge,
       d: geom.d,
@@ -913,10 +1010,37 @@ function applyHomeTemplateToCurrent() {
   toast.success('已载入家庭网络示范拓扑，点击「编辑拓扑」可自由修改')
 }
 
+function getPortMapping(nodeId, portId) {
+  return portEdgeIndex.value.get(`${nodeId}:${portId}`) || null
+}
+
+function isInterfaceHighlighted(nodeId, portId) {
+  const mapping = getPortMapping(nodeId, portId)
+  return Boolean(mapping && hoveredEdgeId.value && mapping.edge.id === hoveredEdgeId.value)
+}
+
+function interfaceSlotStyle(nodeId, portId, fallbackColor) {
+  const mapping = getPortMapping(nodeId, portId)
+  if (!mapping) return {}
+  const c = getColorMeta(mapping.edge.color || fallbackColor)
+  return { '--slot-color': c.hex, '--slot-soft': c.soft }
+}
+
+function interfaceSlotTitle(node, iface) {
+  const mapping = getPortMapping(node.id, iface.id)
+  const rateTxt = iface.rate ? ` (${iface.rate})` : ''
+  if (mapping) {
+    const peerPortTxt = mapping.peerPort ? ` · ${mapping.peerPort.name}` : ''
+    return `${iface.name}${rateTxt} ⇄ ${mapping.peerNode.name}${peerPortTxt}`
+  }
+  return `${iface.name}${rateTxt} · 空闲（编辑模式可拖出连线）`
+}
+
 function addNodeAt(type, worldX, worldY) {
   if (!activeCanvas.value) return
   const meta = TOPOLOGY_NODE_TYPE_MAP[type] || TOPOLOGY_NODE_TYPE_MAP.custom
-  const dims = getNodeDimensions({ size: 'normal' })
+  const ports = createDefaultPorts(meta.type)
+  const dims = getNodeDimensions({ size: 'normal', ports })
   const node = {
     id: createTopologyId('node'),
     type: meta.type,
@@ -929,7 +1053,8 @@ function addNodeAt(type, worldX, worldY) {
     url: '',
     notes: '',
     x: snapValue(worldX - dims.width / 2, snapToGrid.value),
-    y: snapValue(worldY - dims.height / 2, snapToGrid.value)
+    y: snapValue(worldY - dims.height / 2, snapToGrid.value),
+    ports
   }
   activeCanvas.value.nodes.push(node)
   selection.value = { kind: 'node', id: node.id }
@@ -939,8 +1064,19 @@ function addNodeAt(type, worldX, worldY) {
 
 function addNodeAtCenter(type) {
   const center = getStageCenterWorld()
-  const jitter = ((activeCanvas.value?.nodes.length || 0) % 5) * 24 - 48
-  addNodeAt(type, center.x + jitter, center.y + jitter)
+  let tx = center.x
+  let ty = center.y
+  const nodes = activeCanvas.value?.nodes || []
+  for (let i = 0; i < 12; i++) {
+    const collides = nodes.some(n => {
+      const d = getNodeDimensions(n)
+      return Math.abs(n.x + d.width / 2 - tx) < 80 && Math.abs(n.y + d.height / 2 - ty) < 60
+    })
+    if (!collides) break
+    tx += 40
+    ty += 40
+  }
+  addNodeAt(type, tx, ty)
 }
 
 function addZoneAt(worldX, worldY) {
@@ -1088,12 +1224,69 @@ function onPortPointerDown(event, node, port) {
     kind: 'connect',
     sourceNodeId: node.id,
     sourcePort: port,
+    sourceInterfaceId: '',
     start,
     current: { ...start },
     targetPort: null
   }
   window.addEventListener('pointermove', onWindowPointerMove)
   window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function onInterfacePortPointerDown(event, node, iface) {
+  if (event.button !== 0) return
+  selection.value = { kind: 'node', id: node.id }
+  if (!editMode.value) {
+    inspectorOpen.value = true
+    return
+  }
+  const start = getInterfacePortPosition(node, iface.id, 'bottom') || getPortPosition(node, 'bottom')
+  interaction.value = {
+    kind: 'connect',
+    sourceNodeId: node.id,
+    sourcePort: 'bottom',
+    sourceInterfaceId: iface.id,
+    start,
+    current: { ...start },
+    targetPort: 'top'
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function onInterfacePortEnter(node, iface) {
+  if (interaction.value?.kind === 'connect' && interaction.value.sourceNodeId !== node.id) {
+    hoverTargetIface.value = { nodeId: node.id, portId: iface.id }
+    hoverTargetNodeId.value = node.id
+    return
+  }
+  const mapping = getPortMapping(node.id, iface.id)
+  hoveredEdgeId.value = mapping ? mapping.edge.id : null
+  const rateSuffix = iface.rate ? ` (${iface.rate})` : ''
+  if (mapping) {
+    const peerPortTxt = mapping.peerPort ? ` · ${mapping.peerPort.name}` : ''
+    hoveredPortTooltip.value = {
+      prefix: '网口映射：',
+      source: `${node.name} · ${iface.name}`,
+      target: `${mapping.peerNode.name}${peerPortTxt}`,
+      suffix: iface.rate || ''
+    }
+  } else {
+    hoveredPortTooltip.value = {
+      prefix: '空闲网口：',
+      source: `${node.name} · ${iface.name}${rateSuffix}`,
+      target: '',
+      suffix: editMode.value ? '按住可拖线连接设备' : '未接线'
+    }
+  }
+}
+
+function onInterfacePortLeave(nodeId, portId) {
+  if (hoverTargetIface.value?.nodeId === nodeId && hoverTargetIface.value?.portId === portId) {
+    hoverTargetIface.value = null
+  }
+  hoveredEdgeId.value = null
+  hoveredPortTooltip.value = null
 }
 
 function onNodePointerEnter(nodeId) {
@@ -1241,6 +1434,19 @@ function onWindowPointerMove(event) {
     const worldPt = screenToWorld(event.clientX, event.clientY)
     const hitNode = findTargetNodeAtPoint(worldPt, state.sourceNodeId)
     hoverTargetNodeId.value = hitNode ? hitNode.id : null
+    if (hoverTargetIface.value) {
+      const targetNode = activeCanvas.value.nodes.find(n => n.id === hoverTargetIface.value.nodeId)
+      if (targetNode) {
+        const srcNode = activeCanvas.value.nodes.find(n => n.id === state.sourceNodeId)
+        const side = srcNode && srcNode.y <= targetNode.y ? 'top' : 'bottom'
+        const pos = getInterfacePortPosition(targetNode, hoverTargetIface.value.portId, side)
+        if (pos) {
+          state.targetPort = side
+          state.current = pos
+          return
+        }
+      }
+    }
     if (hoverTargetPort.value) {
       const targetNode = activeCanvas.value.nodes.find(n => n.id === hoverTargetPort.value.nodeId)
       if (targetNode) {
@@ -1274,19 +1480,42 @@ function onWindowPointerUp() {
     pushHistory(true)
   } else if (state.kind === 'connect') {
     const geometricHit = findTargetNodeAtPoint(state.current, state.sourceNodeId)
-    const targetId = hoverTargetPort.value?.nodeId || geometricHit?.id || hoverTargetNodeId.value
+    const targetId = hoverTargetIface.value?.nodeId || hoverTargetPort.value?.nodeId || geometricHit?.id || hoverTargetNodeId.value
     if (targetId && targetId !== state.sourceNodeId) {
       const targetNode = activeCanvas.value.nodes.find(n => n.id === targetId)
       if (targetNode) {
-        const targetPort = hoverTargetPort.value?.port || state.targetPort || findClosestPort(targetNode, state.current)
         const srcNode = activeCanvas.value.nodes.find(n => n.id === state.sourceNodeId)
+        const srcIfaceId = state.sourceInterfaceId || ''
+        const dstIfaceId = hoverTargetIface.value?.nodeId === targetId ? hoverTargetIface.value.portId : ''
+        // Remove previous physical link if reusing a specific interface port
+        if (srcIfaceId) {
+          activeCanvas.value.edges = activeCanvas.value.edges.filter(
+            e => !(e.source === state.sourceNodeId && e.source_interface_id === srcIfaceId) &&
+                 !(e.target === state.sourceNodeId && e.target_interface_id === srcIfaceId)
+          )
+        }
+        if (dstIfaceId) {
+          activeCanvas.value.edges = activeCanvas.value.edges.filter(
+            e => !(e.source === targetId && e.source_interface_id === dstIfaceId) &&
+                 !(e.target === targetId && e.target_interface_id === dstIfaceId)
+          )
+        }
+        const targetPort = hoverTargetPort.value?.port || state.targetPort || findClosestPort(targetNode, state.current)
+        const srcIfaceObj = (srcNode?.ports || []).find(p => p.id === srcIfaceId)
+        const dstIfaceObj = (targetNode.ports || []).find(p => p.id === dstIfaceId)
+        let autoLabel = ''
+        if (srcIfaceObj && dstIfaceObj) autoLabel = `${srcIfaceObj.name}→${dstIfaceObj.name}`
+        else if (srcIfaceObj) autoLabel = `${srcIfaceObj.name}→${targetNode.name}`
+        else if (dstIfaceObj) autoLabel = `${srcNode?.name || ''}→${dstIfaceObj.name}`
         const edge = {
           id: createTopologyId('edge'),
           source: state.sourceNodeId,
           source_port: state.sourcePort,
+          source_interface_id: srcIfaceId,
           target: targetId,
           target_port: targetPort,
-          label: '',
+          target_interface_id: dstIfaceId,
+          label: autoLabel.slice(0, 48),
           style: 'orthogonal',
           dashed: false,
           animated: false,
@@ -1302,6 +1531,7 @@ function onWindowPointerUp() {
 
   hoverTargetNodeId.value = null
   hoverTargetPort.value = null
+  hoverTargetIface.value = null
   interaction.value = null
 }
 
@@ -1450,10 +1680,97 @@ function duplicateSelectedNode() {
     id: createTopologyId('node'),
     name: `${src.name} 副本`.slice(0, 64),
     x: src.x + 36,
-    y: src.y + 36
+    y: src.y + 36,
+    ports: Array.isArray(src.ports) ? src.ports.map(p => ({ ...p, id: createTopologyId('port') })) : []
   }
   activeCanvas.value.nodes.push(copy)
   selection.value = { kind: 'node', id: copy.id }
+  pushHistory(true)
+}
+
+function resizeSelectedNodePorts(nextCount) {
+  if (selection.value?.kind !== 'node' || !activeCanvas.value) return
+  const node = activeCanvas.value.nodes.find(n => n.id === selection.value.id)
+  if (!node) return
+  const { ports, removedIds } = resizeNodePorts(node, nextCount)
+  node.ports = ports
+  if (removedIds.length) {
+    const removedSet = new Set(removedIds)
+    activeCanvas.value.edges = activeCanvas.value.edges.filter(e =>
+      !(e.source === node.id && removedSet.has(e.source_interface_id)) &&
+      !(e.target === node.id && removedSet.has(e.target_interface_id))
+    )
+  }
+  pushHistory(true)
+}
+
+function resetSelectedNodeDefaultPorts() {
+  if (selection.value?.kind !== 'node' || !activeCanvas.value) return
+  const node = activeCanvas.value.nodes.find(n => n.id === selection.value.id)
+  if (!node) return
+  const preset = createDefaultPorts(node.type)
+  if (!preset.length) return
+  node.ports = preset
+  activeCanvas.value.edges = activeCanvas.value.edges.filter(e =>
+    !(e.source === node.id && e.source_interface_id) &&
+    !(e.target === node.id && e.target_interface_id)
+  )
+  pushHistory(true)
+}
+
+function updateSelectedNodePort({ portId, patch, commit }) {
+  if (selection.value?.kind !== 'node' || !activeCanvas.value) return
+  const node = activeCanvas.value.nodes.find(n => n.id === selection.value.id)
+  const port = (node?.ports || []).find(p => p.id === portId)
+  if (!port) return
+  Object.assign(port, patch)
+  dirty.value = true
+  if (commit) pushHistory(true)
+}
+
+function connectSelectedNodePort({ portId, targetNodeId, targetPortId }) {
+  if (selection.value?.kind !== 'node' || !activeCanvas.value) return
+  const srcNode = activeCanvas.value.nodes.find(n => n.id === selection.value.id)
+  const srcPortObj = (srcNode?.ports || []).find(p => p.id === portId)
+  if (!srcNode || !srcPortObj) return
+
+  // Disconnect existing edge on this local port
+  activeCanvas.value.edges = activeCanvas.value.edges.filter(
+    e => !(e.source === srcNode.id && e.source_interface_id === portId) &&
+         !(e.target === srcNode.id && e.target_interface_id === portId)
+  )
+
+  if (targetNodeId && targetNodeId !== srcNode.id) {
+    const targetNode = activeCanvas.value.nodes.find(n => n.id === targetNodeId)
+    if (targetNode) {
+      // If connecting to a specific remote port, free that remote port first
+      if (targetPortId) {
+        activeCanvas.value.edges = activeCanvas.value.edges.filter(
+          e => !(e.source === targetNode.id && e.source_interface_id === targetPortId) &&
+               !(e.target === targetNode.id && e.target_interface_id === targetPortId)
+        )
+      }
+      const dstPortObj = (targetNode.ports || []).find(p => p.id === targetPortId) || null
+      const srcAbove = srcNode.y <= targetNode.y
+      const label = dstPortObj
+        ? `${srcPortObj.name}→${dstPortObj.name}${srcPortObj.rate ? ` · ${srcPortObj.rate}` : ''}`
+        : `${srcPortObj.name}→${targetNode.name}`
+      activeCanvas.value.edges.push({
+        id: createTopologyId('edge'),
+        source: srcNode.id,
+        source_port: srcAbove ? 'bottom' : 'top',
+        source_interface_id: portId,
+        target: targetNode.id,
+        target_port: srcAbove ? 'top' : 'bottom',
+        target_interface_id: dstPortObj ? dstPortObj.id : '',
+        label: label.slice(0, 48),
+        style: 'orthogonal',
+        dashed: false,
+        animated: false,
+        color: srcNode.color || 'brand'
+      })
+    }
+  }
   pushHistory(true)
 }
 
@@ -1463,10 +1780,13 @@ function reverseSelectedEdge() {
   if (!edge) return
   const prevSource = edge.source
   const prevSourcePort = edge.source_port
+  const prevSourceIface = edge.source_interface_id || ''
   edge.source = edge.target
   edge.source_port = edge.target_port
+  edge.source_interface_id = edge.target_interface_id || ''
   edge.target = prevSource
   edge.target_port = prevSourcePort
+  edge.target_interface_id = prevSourceIface
   pushHistory(true)
 }
 
@@ -2096,10 +2416,15 @@ onBeforeUnmount(() => {
 }
 
 .topo-edge-group:hover .topo-edge-path,
-.topo-edge-path.selected {
+.topo-edge-path.selected,
+.topo-edge-path.highlighted {
   stroke-width: 3.2;
   opacity: 1;
   filter: drop-shadow(0 0 6px var(--edge-color, var(--brand)));
+}
+
+.topo-edge-path.dimmed {
+  opacity: 0.18;
 }
 
 .topo-edge-path.dashed {
@@ -2141,22 +2466,26 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
   cursor: pointer;
   z-index: 6;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.topo-edge-label.dimmed {
+  opacity: 0.2;
 }
 
 .topo-edge-label:hover,
-.topo-edge-label.selected {
+.topo-edge-label.selected,
+.topo-edge-label.highlighted {
   transform: translate(-50%, -50%) scale(1.06);
   box-shadow: 0 0 0 2px var(--edge-color, var(--brand));
+  z-index: 14;
 }
 
 /* ==================== Equipment Nodes ==================== */
 .topo-node {
   position: absolute;
   display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 10px 13px 10px 15px;
+  flex-direction: column;
   border-radius: 13px;
   background: var(--card-bg);
   backdrop-filter: blur(16px);
@@ -2169,9 +2498,149 @@ onBeforeUnmount(() => {
 }
 
 .topo-node.is-compact {
+  border-radius: 11px;
+}
+
+.topo-node-main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 13px 10px 15px;
+  min-height: 80px;
+}
+
+.topo-node.is-compact .topo-node-main {
   padding: 8px 10px 8px 12px;
   gap: 9px;
-  border-radius: 11px;
+  min-height: 62px;
+}
+
+.topo-node-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topo-node-vm-badge {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(168, 85, 247, 0.2);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #c084fc;
+  flex-shrink: 0;
+}
+
+.theme-light .topo-node-vm-badge {
+  color: #7e22ce;
+}
+
+/* ==================== Node Interface Port Strip ==================== */
+.topo-port-bar {
+  display: grid;
+  gap: 4px;
+  padding: 7px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--strip-bg);
+  border-radius: 0 0 12px 12px;
+}
+
+.topo-port-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 34px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--muted);
+  cursor: crosshair;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+  min-width: 0;
+}
+
+.topo-port-slot:hover {
+  border-color: var(--node-color);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.topo-port-slot.linked {
+  border-color: var(--slot-color, var(--node-color));
+  background: var(--slot-soft, var(--node-soft));
+  color: var(--ink);
+}
+
+.topo-port-slot.highlighted,
+.topo-port-slot.drop-target {
+  border-color: var(--slot-color, var(--brand-cyan));
+  box-shadow: 0 0 0 2px var(--slot-soft, rgba(6, 182, 212, 0.28));
+  transform: translateY(-1px);
+  z-index: 2;
+}
+
+.topo-port-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: 0.4;
+}
+
+.topo-port-slot.linked .topo-port-led {
+  background: var(--slot-color, var(--node-color));
+  opacity: 1;
+  box-shadow: 0 0 6px var(--slot-color, var(--node-color));
+}
+
+.topo-port-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topo-port-tooltip {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--popover-bg);
+  border: 1px solid rgba(99, 102, 241, 0.42);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  font-size: 11.5px;
+  white-space: nowrap;
+  max-width: calc(100% - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 24;
+}
+
+.topo-port-tooltip code {
+  color: var(--brand-cyan);
+  font-weight: 700;
+}
+
+.topo-port-tooltip-muted {
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .topo-node.editable {
