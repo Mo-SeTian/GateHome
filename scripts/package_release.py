@@ -94,12 +94,14 @@ with tempfile.TemporaryDirectory(prefix=".update-", dir=updates) as temp:
         shutil.copy2(destination / path, target)
     (update_stage / "manifest.json").write_text(json.dumps({"format": "gatehouse-update-v1", "version": version, "files": update_files}, ensure_ascii=False, indent=2) + "\n")
     expanded = sum(item.stat().st_size for item in update_stage.rglob("*") if item.is_file())
-    if expanded > 128 << 20:
-        raise SystemExit("Update ZIP expanded size exceeds the compatibility limit")
+    if expanded > 256 << 20:
+        raise SystemExit("Update ZIP expanded size exceeds the 256 MiB limit")
     with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for item in sorted(update_stage.rglob("*")):
             if item.is_file():
                 z.write(item, item.relative_to(update_stage).as_posix())
+    if temporary.stat().st_size > 128 << 20:
+        raise SystemExit("Update ZIP compressed size exceeds the 128 MiB limit")
 temporary.replace(archive)
 print("Version directory:", destination.relative_to(ROOT))
 print("Update ZIP:", archive.relative_to(ROOT))
