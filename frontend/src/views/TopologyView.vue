@@ -88,12 +88,14 @@
         <button
           v-if="editMode || dirty"
           type="button"
-          class="btn btn-primary btn-sm"
-          :disabled="saving || !dirty"
+          class="btn btn-sm"
+          :class="dirty ? 'btn-primary' : 'btn-secondary'"
+          :disabled="saving || !canvases.length"
+          :title="dirty ? '保存当前拓扑更改 (Ctrl/Cmd+S)' : '当前更改已保存，点击可再次保存画布与视口位置 (Ctrl/Cmd+S)'"
           @click="saveDocument"
         >
           <Save :size="14" />
-          <span>{{ saving ? '保存中…' : '保存' }}</span>
+          <span>{{ saving ? '保存中…' : (justSaved && !dirty ? '已保存' : '保存') }}</span>
         </button>
 
         <button
@@ -419,13 +421,16 @@
                 :key="iface.id"
                 type="button"
                 class="topo-port-slot"
-                :class="{
-                  linked: Boolean(getPortMapping(node.id, iface.id)),
-                  highlighted: isInterfaceHighlighted(node.id, iface.id),
-                  pinned: pinnedPort?.nodeId === node.id && pinnedPort?.portId === iface.id,
-                  'is-browse': !editMode,
-                  'drop-target': hoverTargetIface?.nodeId === node.id && hoverTargetIface?.portId === iface.id
-                }"
+                :class="[
+                  iface.role ? `role-${iface.role}` : '',
+                  {
+                    linked: Boolean(getPortMapping(node.id, iface.id)),
+                    highlighted: isInterfaceHighlighted(node.id, iface.id),
+                    pinned: pinnedPort?.nodeId === node.id && pinnedPort?.portId === iface.id,
+                    'is-browse': !editMode,
+                    'drop-target': hoverTargetIface?.nodeId === node.id && hoverTargetIface?.portId === iface.id
+                  }
+                ]"
                 :aria-pressed="pinnedPort?.nodeId === node.id && pinnedPort?.portId === iface.id"
                 :style="interfaceSlotStyle(node.id, iface.id, node.color)"
                 :title="interfaceSlotTitle(node, iface)"
@@ -433,7 +438,10 @@
                 @pointerenter="onInterfacePortEnter(node, iface)"
                 @pointerleave="onInterfacePortLeave(node.id, iface.id)"
               >
-                <span class="topo-port-led" />
+                <span class="topo-port-slot-top">
+                  <span class="topo-port-led" />
+                  <span v-if="iface.role" class="topo-port-role-tag mono">{{ iface.role.toUpperCase() }}</span>
+                </span>
                 <span class="topo-port-lbl mono">{{ iface.name }}</span>
               </button>
             </div>
@@ -837,7 +845,7 @@ import {
   inferOppositePort,
   parseImportedCanvasJSON,
   resizeNodePorts,
-  sanitizeCanvasForSave,
+  sanitizeDocumentForSave,
   snapValue,
   stepCanvasRedo,
   stepCanvasUndo
@@ -896,6 +904,8 @@ const onCompactChange = e => {
 
 const loading = ref(true)
 const saving = ref(false)
+const justSaved = ref(false)
+let justSavedTimer = null
 const dirty = ref(false)
 const editMode = ref(false)
 const showGrid = ref(true)
@@ -1076,11 +1086,13 @@ const tracedBannerInfo = computed(() => {
     const iface = (node?.ports || []).find(p => p.id === pinnedPort.value.portId)
     if (!node || !iface) return null
     const mapping = getPortMapping(node.id, iface.id)
+    const roleTag = iface.role ? ` [${iface.role.toUpperCase()}]` : ''
     if (mapping) {
-      const peerPortTxt = mapping.peerPort ? ` · ${mapping.peerPort.name}` : ''
+      const peerRoleTag = mapping.peerPort?.role ? ` [${mapping.peerPort.role.toUpperCase()}]` : ''
+      const peerPortTxt = mapping.peerPort ? ` · ${mapping.peerPort.name}${peerRoleTag}` : ''
       return {
         prefix: '连线路径：',
-        source: `${node.name} · ${iface.name}`,
+        source: `${node.name} · ${iface.name}${roleTag}`,
         target: `${mapping.peerNode.name}${peerPortTxt}`,
         suffix: iface.rate || mapping.edge.label || '',
         peerNodeId: mapping.peerNode.id,
@@ -1090,7 +1102,7 @@ const tracedBannerInfo = computed(() => {
     const rateSuffix = iface.rate ? ` (${iface.rate})` : ''
     return {
       prefix: '空闲网口：',
-      source: `${node.name} · ${iface.name}${rateSuffix}`,
+      source: `${node.name} · ${iface.name}${roleTag}${rateSuffix}`,
       target: '',
       suffix: editMode.value ? '按住拖出即可建立连线' : '当前未接线',
       peerNodeId: '',
@@ -1382,25 +1394,33 @@ async function loadDocument() {
 
 async function saveDocument() {
   if (saving.value || !canvases.value.length) return
+  commitInlineRename()
+  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+    if (document.activeElement.closest('.topo-inspector')) {
+      document.activeElement.blur()
+      await nextTick()
+    }
+  }
   saving.value = true
   try {
     pushHistory(false)
-    const cleanedCanvases = canvases.value.map((c, idx) => sanitizeCanvasForSave(c, idx))
-    canvases.value = cleanedCanvases
-    const payload = {
-      version: 1,
-      active_canvas_id: activeCanvasId.value,
-      canvases: cleanedCanvases
-    }
+    const hadUnsavedChanges = dirty.value
+    const payload = sanitizeDocumentForSave(canvases.value, activeCanvasId.value)
     const saved = await adminApi.saveTopology(payload)
     if (Array.isArray(saved?.canvases) && saved.canvases.length) {
       canvases.value = saved.canvases
       activeCanvasId.value = saved.active_canvas_id || saved.canvases[0].id
+    } else {
+      canvases.value = payload.canvases
+      activeCanvasId.value = payload.active_canvas_id
     }
     pushHistory(false)
     savedDocSig.value = documentCanvasesSignature(canvases.value)
     dirty.value = false
-    toast.success('网络拓扑已保存')
+    justSaved.value = true
+    if (justSavedTimer) clearTimeout(justSavedTimer)
+    justSavedTimer = setTimeout(() => { justSaved.value = false }, 2200)
+    toast.success(hadUnsavedChanges ? '网络拓扑已保存' : '当前内容无改动，已重新保存网络拓扑')
   } catch (err) {
     toast.error(err.message || '保存网络拓扑失败')
   } finally {
@@ -1585,12 +1605,14 @@ function interfaceSlotStyle(nodeId, portId, fallbackColor) {
 
 function interfaceSlotTitle(node, iface) {
   const mapping = getPortMapping(node.id, iface.id)
+  const roleTxt = iface.role ? ` [${iface.role.toUpperCase()}]` : ''
   const rateTxt = iface.rate ? ` (${iface.rate})` : ''
   if (mapping) {
-    const peerPortTxt = mapping.peerPort ? ` · ${mapping.peerPort.name}` : ''
-    return `点击显示连线路径：${iface.name}${rateTxt} ⇄ ${mapping.peerNode.name}${peerPortTxt}`
+    const peerRoleTxt = mapping.peerPort?.role ? ` [${mapping.peerPort.role.toUpperCase()}]` : ''
+    const peerPortTxt = mapping.peerPort ? ` · ${mapping.peerPort.name}${peerRoleTxt}` : ''
+    return `点击显示连线路径：${iface.name}${roleTxt}${rateTxt} ⇄ ${mapping.peerNode.name}${peerPortTxt}`
   }
-  return `${iface.name}${rateTxt} · 空闲（${editMode.value ? '按住可拖出连线' : '未接线'}）`
+  return `${iface.name}${roleTxt}${rateTxt} · 空闲（${editMode.value ? '按住可拖出连线' : '未接线'}）`
 }
 
 function revealInspectorUnlessAI() {
@@ -2077,11 +2099,11 @@ function onWindowPointerMove(event) {
   const dy = (event.clientY - state.startClientY) / viewport.value.zoom
 
   if (state.kind === 'drag-group') {
-    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
     const snappedAnchorX = snapValue(state.anchorOriginX + dx, snapToGrid.value)
     const snappedAnchorY = snapValue(state.anchorOriginY + dy, snapToGrid.value)
     const deltaX = snappedAnchorX - state.anchorOriginX
     const deltaY = snappedAnchorY - state.anchorOriginY
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2 || deltaX !== 0 || deltaY !== 0) state.moved = true
     for (const item of state.nodes) {
       const n = activeCanvas.value.nodes.find(node => node.id === item.id)
       if (n) {
@@ -2102,10 +2124,12 @@ function onWindowPointerMove(event) {
   if (state.kind === 'drag-node') {
     const node = activeCanvas.value.nodes.find(n => n.id === state.nodeId)
     if (!node) return
-    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
     const rawX = snapValue(state.originX + dx, snapToGrid.value)
     const rawY = snapValue(state.originY + dy, snapToGrid.value)
     const aligned = applyAlignmentSnap(node, rawX, rawY)
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2 || aligned.x !== state.originX || aligned.y !== state.originY) {
+      state.moved = true
+    }
     node.x = aligned.x
     node.y = aligned.y
     return
@@ -2114,11 +2138,11 @@ function onWindowPointerMove(event) {
   if (state.kind === 'drag-zone') {
     const zone = activeCanvas.value.zones.find(z => z.id === state.zoneId)
     if (!zone) return
-    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
     const nextX = snapValue(state.originX + dx, snapToGrid.value)
     const nextY = snapValue(state.originY + dy, snapToGrid.value)
     const deltaX = nextX - state.originX
     const deltaY = nextY - state.originY
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2 || deltaX !== 0 || deltaY !== 0) state.moved = true
     zone.x = nextX
     zone.y = nextY
     for (const item of state.containedNodes) {
@@ -2134,9 +2158,13 @@ function onWindowPointerMove(event) {
   if (state.kind === 'resize-zone') {
     const zone = activeCanvas.value.zones.find(z => z.id === state.zoneId)
     if (!zone) return
-    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
-    zone.width = Math.max(160, snapValue(state.originW + dx, snapToGrid.value))
-    zone.height = Math.max(110, snapValue(state.originH + dy, snapToGrid.value))
+    const nextW = Math.max(160, snapValue(state.originW + dx, snapToGrid.value))
+    const nextH = Math.max(110, snapValue(state.originH + dy, snapToGrid.value))
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2 || nextW !== state.originW || nextH !== state.originH) {
+      state.moved = true
+    }
+    zone.width = nextW
+    zone.height = nextH
     return
   }
 
@@ -2779,7 +2807,7 @@ function onKeydown(event) {
   const key = (event.key || '').toLowerCase()
   if (mod && !event.altKey && (key === 's' || event.code === 'KeyS')) {
     event.preventDefault()
-    if (dirty.value) saveDocument()
+    saveDocument()
     return
   }
   if (isTextEntryTarget(event.target)) {
@@ -2925,6 +2953,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (justSavedTimer) clearTimeout(justSavedTimer)
   compactMedia?.removeEventListener('change', onCompactChange)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -3661,12 +3690,52 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 2.5px var(--slot-color, var(--brand-cyan));
 }
 
+.topo-port-slot-top {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+}
+
+.topo-port-slot.role-wan {
+  border-top: 2px solid #f59e0b;
+}
+
+.topo-port-slot.role-lan {
+  border-top: 2px solid #10b981;
+}
+
+.topo-port-role-tag {
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  line-height: 1;
+}
+
+.topo-port-slot.role-wan .topo-port-role-tag {
+  color: #fbbf24;
+}
+
+.topo-port-slot.role-lan .topo-port-role-tag {
+  color: #34d399;
+}
+
+.theme-light .topo-port-slot.role-wan .topo-port-role-tag {
+  color: #b45309;
+}
+
+.theme-light .topo-port-slot.role-lan .topo-port-role-tag {
+  color: #047857;
+}
+
 .topo-port-led {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--faint);
   opacity: 0.4;
+  flex-shrink: 0;
 }
 
 .topo-port-slot.linked .topo-port-led {

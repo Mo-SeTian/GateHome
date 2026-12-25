@@ -2,6 +2,15 @@ export const GRID_SIZE = 20
 export const MAX_PORTS_PER_NODE = 24
 
 export const PORT_RATE_PRESETS = ['2.5G', '1G', '10G', '光纤', '虚拟桥接', 'PoE', '管理口']
+export const PORT_ROLE_OPTIONS = [
+  { id: 'wan', label: 'WAN' },
+  { id: 'lan', label: 'LAN' }
+]
+
+export function normalizePortRole(raw) {
+  const s = String(raw || '').trim().toLowerCase()
+  return s === 'wan' || s === 'lan' ? s : ''
+}
 
 export const TOPOLOGY_COLORS = [
   { id: 'brand', label: '极光蓝紫', hex: '#6366f1', soft: 'rgba(99, 102, 241, 0.14)', border: 'rgba(99, 102, 241, 0.42)' },
@@ -59,25 +68,25 @@ export function createTopologyId(prefix = 'id') {
 }
 
 export function createDefaultPorts(type) {
-  const mk = (name, rate) => ({ id: createTopologyId('port'), name, rate })
+  const mk = (name, rate, role = 'lan') => ({ id: createTopologyId('port'), name, role, rate })
   switch (type) {
     case 'modem':
-      return [mk('PON', '光纤'), mk('LAN1', '2.5G'), mk('LAN2', '1G'), mk('IPTV', '1G')]
+      return [mk('PON', '光纤', 'wan'), mk('LAN1', '2.5G', 'lan'), mk('LAN2', '1G', 'lan'), mk('IPTV', '1G', 'lan')]
     case 'router':
-      return [mk('WAN', '2.5G'), mk('LAN1', '2.5G'), mk('LAN2', '2.5G'), mk('LAN3', '1G')]
+      return [mk('WAN', '2.5G', 'wan'), mk('LAN1', '2.5G', 'lan'), mk('LAN2', '2.5G', 'lan'), mk('LAN3', '1G', 'lan')]
     case 'bypass':
-      return [mk('eth0', '2.5G'), mk('eth1', '2.5G')]
+      return [mk('eth0', '2.5G', 'lan'), mk('eth1', '2.5G', 'lan')]
     case 'switch':
       return [
-        mk('P1', '2.5G'), mk('P2', '2.5G'), mk('P3', '2.5G'), mk('P4', '2.5G'),
-        mk('P5', '2.5G'), mk('P6', '2.5G'), mk('SFP+1', '10G'), mk('SFP+2', '10G')
+        mk('P1', '2.5G', 'lan'), mk('P2', '2.5G', 'lan'), mk('P3', '2.5G', 'lan'), mk('P4', '2.5G', 'lan'),
+        mk('P5', '2.5G', 'lan'), mk('P6', '2.5G', 'lan'), mk('SFP+1', '10G', 'lan'), mk('SFP+2', '10G', 'lan')
       ]
     case 'vm':
-      return [mk('eth0', '虚拟桥接'), mk('eth1', '虚拟桥接')]
+      return [mk('eth0', '虚拟桥接', 'wan'), mk('eth1', '虚拟桥接', 'lan')]
     case 'host':
-      return [mk('eno1', '2.5G'), mk('eno2', '2.5G'), mk('vmbr0', '虚拟桥接'), mk('IPMI', '管理口')]
+      return [mk('eno1', '2.5G', 'lan'), mk('eno2', '2.5G', 'lan'), mk('vmbr0', '虚拟桥接', 'lan'), mk('IPMI', '管理口', '')]
     case 'nas':
-      return [mk('LAN1', '2.5G'), mk('LAN2', '2.5G')]
+      return [mk('LAN1', '2.5G', 'lan'), mk('LAN2', '2.5G', 'lan')]
     default:
       return []
   }
@@ -86,15 +95,15 @@ export function createDefaultPorts(type) {
 export function buildNextPort(type, index) {
   const n = index + 1
   if (type === 'vm' || type === 'bypass' || type === 'server' || type === 'docker') {
-    return { id: createTopologyId('port'), name: `eth${index}`, rate: type === 'vm' ? '虚拟桥接' : '2.5G' }
+    return { id: createTopologyId('port'), name: `eth${index}`, role: 'lan', rate: type === 'vm' ? '虚拟桥接' : '2.5G' }
   }
   if (type === 'switch') {
-    return { id: createTopologyId('port'), name: `P${n}`, rate: '2.5G' }
+    return { id: createTopologyId('port'), name: `P${n}`, role: 'lan', rate: '2.5G' }
   }
   if (type === 'host') {
-    return { id: createTopologyId('port'), name: `eno${n}`, rate: '2.5G' }
+    return { id: createTopologyId('port'), name: `eno${n}`, role: 'lan', rate: '2.5G' }
   }
-  return { id: createTopologyId('port'), name: `LAN${n}`, rate: '2.5G' }
+  return { id: createTopologyId('port'), name: `LAN${n}`, role: 'lan', rate: '2.5G' }
 }
 
 export function resizeNodePorts(node, nextCount) {
@@ -558,21 +567,21 @@ export function createHomeTemplateCanvas(name = '家庭网络示范拓扑') {
 
   const modemPorts = createDefaultPorts('modem')
   const routerVmPorts = [
-    { id: createTopologyId('port'), name: 'eth0', rate: '2.5G WAN' },
-    { id: createTopologyId('port'), name: 'eth1', rate: '2.5G LAN' },
-    { id: createTopologyId('port'), name: 'eth2', rate: '管理口' }
+    { id: createTopologyId('port'), name: 'eth0', role: 'wan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'eth1', role: 'lan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'eth2', role: 'lan', rate: '管理口' }
   ]
   const nasVmPorts = [
-    { id: createTopologyId('port'), name: 'eth0', rate: '2.5G' },
-    { id: createTopologyId('port'), name: 'eth1', rate: '2.5G' }
+    { id: createTopologyId('port'), name: 'eth0', role: 'lan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'eth1', role: 'lan', rate: '2.5G' }
   ]
   const switchPorts = [
-    { id: createTopologyId('port'), name: 'P1', rate: '2.5G' },
-    { id: createTopologyId('port'), name: 'P2', rate: '2.5G' },
-    { id: createTopologyId('port'), name: 'P3', rate: '2.5G' },
-    { id: createTopologyId('port'), name: 'P4', rate: '2.5G' },
-    { id: createTopologyId('port'), name: 'P5', rate: '2.5G' },
-    { id: createTopologyId('port'), name: 'SFP+', rate: '10G' }
+    { id: createTopologyId('port'), name: 'P1', role: 'lan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P2', role: 'lan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P3', role: 'lan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P4', role: 'lan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'P5', role: 'lan', rate: '2.5G' },
+    { id: createTopologyId('port'), name: 'SFP+', role: 'lan', rate: '10G' }
   ]
 
   return {
@@ -784,25 +793,70 @@ function clampCoord(val, fallback = 0) {
   return Math.max(-50000, Math.min(50000, Math.round(num * 10) / 10))
 }
 
+const TOPOLOGY_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
+const VALID_ICON_SOURCES = new Set(['builtin', 'imported', 'uploads'])
+const VALID_ICON_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'svg'])
+
+function normalizeTopologyId(raw, prefix, usedSet) {
+  const trimmed = String(raw || '').trim()
+  if (TOPOLOGY_ID_RE.test(trimmed) && !usedSet.has(trimmed)) {
+    usedSet.add(trimmed)
+    return trimmed
+  }
+  for (let i = 0; i < 64; i++) {
+    const candidate = createTopologyId(prefix)
+    if (TOPOLOGY_ID_RE.test(candidate) && !usedSet.has(candidate)) {
+      usedSet.add(candidate)
+      return candidate
+    }
+  }
+  const fallback = `${prefix}_${usedSet.size + 1}`
+  usedSet.add(fallback)
+  return fallback
+}
+
 function cleanHttpUrl(raw) {
   const s = String(raw || '').trim()
-  if (!s || s.length > 512) return ''
-  try {
-    const u = new URL(s)
-    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.host) return s
-  } catch {
-    // Drop invalid or unsafe URLs
+  if (!s || s.length > 512 || /[\r\n]/.test(s)) return ''
+  const tryParse = candidate => {
+    try {
+      const u = new URL(candidate)
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.host) return candidate
+    } catch {
+      // Ignore parse failures
+    }
+    return ''
+  }
+  const direct = tryParse(s)
+  if (direct) return direct
+  if (!s.includes('://') && !/[\s]/.test(s) && s.length + 7 <= 512) {
+    return tryParse(`http://${s}`)
   }
   return ''
 }
 
 function cleanIconRef(raw) {
   const s = String(raw || '').trim()
-  if (!s.startsWith('/icons/') || s.length > 256 || s.includes('..') || s.includes('\\')) return ''
-  return s
+  if (!s.startsWith('/icons/') || s.length > 256) return ''
+  const rel = s.slice('/icons/'.length)
+  if (!rel || rel.length > 1024 || rel.startsWith('/') || rel.endsWith('/') || rel.includes('//')) return ''
+  if (/[\\:%?#\u0000-\u001f\u007f]/.test(rel) || rel.includes('/.')) return ''
+  const segments = rel.split('/')
+  if (segments.length < 2) return ''
+  if (!VALID_ICON_SOURCES.has(segments[0])) return ''
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') return ''
+  }
+  const base = segments[segments.length - 1]
+  if (base.trim() !== base) return ''
+  const dot = base.lastIndexOf('.')
+  if (dot <= 0) return ''
+  const ext = base.slice(dot + 1).toLowerCase()
+  if (!VALID_ICON_EXTS.has(ext)) return ''
+  return '/icons/' + rel
 }
 
-export function sanitizeCanvasForSave(canvas, index = 0) {
+export function sanitizeCanvasForSave(canvas, index = 0, usedCanvasIds = new Set()) {
   const name = String(canvas?.name || '').trim().slice(0, 64) || `网络拓扑 ${index + 1}`
   const description = String(canvas?.description || '').trim().slice(0, 200)
   const vpRaw = canvas?.viewport || {}
@@ -813,70 +867,97 @@ export function sanitizeCanvasForSave(canvas, index = 0) {
     zoom: Number.isFinite(zoomNum) && zoomNum > 0 ? Math.max(0.2, Math.min(3, zoomNum)) : 1
   }
 
+  const usedZoneIds = new Set()
   const zones = (Array.isArray(canvas?.zones) ? canvas.zones : []).slice(0, 40).map(z => ({
-    id: z.id || createTopologyId('zone'),
-    title: String(z.title || '').trim().slice(0, 64) || '未命名区域',
-    x: clampCoord(z.x, 0),
-    y: clampCoord(z.y, 0),
-    width: Math.max(120, Math.min(8000, clampCoord(z.width, 360))),
-    height: Math.max(80, Math.min(8000, clampCoord(z.height, 220))),
-    color: TOPOLOGY_COLOR_MAP[z.color] ? z.color : 'brand'
+    id: normalizeTopologyId(z?.id, 'zone', usedZoneIds),
+    title: String(z?.title || '').trim().slice(0, 64) || '未命名区域',
+    x: clampCoord(z?.x, 0),
+    y: clampCoord(z?.y, 0),
+    width: Math.max(120, Math.min(8000, clampCoord(z?.width, 360))),
+    height: Math.max(80, Math.min(8000, clampCoord(z?.height, 220))),
+    color: TOPOLOGY_COLOR_MAP[z?.color] ? z.color : 'brand'
   }))
 
+  const usedNodeIds = new Set()
+  const nodeIdMap = new Map()
+  const portIdMapByNode = new Map()
   const portSetByNode = new Map()
   const nodes = (Array.isArray(canvas?.nodes) ? canvas.nodes : []).slice(0, 200).map((n, ni) => {
-    const type = TOPOLOGY_NODE_TYPE_MAP[n.type] ? n.type : 'custom'
+    const type = TOPOLOGY_NODE_TYPE_MAP[n?.type] ? n.type : 'custom'
     const meta = TOPOLOGY_NODE_TYPE_MAP[type]
-    const ports = (Array.isArray(n.ports) ? n.ports : []).slice(0, MAX_PORTS_PER_NODE).map((p, pi) => ({
-      id: p?.id || createTopologyId('port'),
-      name: String(p?.name || '').trim().slice(0, 24) || buildNextPort(type, pi).name,
-      rate: String(p?.rate || '').trim().slice(0, 24)
-    }))
-    const nid = n.id || createTopologyId('node')
+    const rawNid = String(n?.id || '').trim()
+    const nid = normalizeTopologyId(rawNid, 'node', usedNodeIds)
+    if (rawNid && !nodeIdMap.has(rawNid)) nodeIdMap.set(rawNid, nid)
+    nodeIdMap.set(nid, nid)
+
+    const usedPortIds = new Set()
+    const pMap = new Map()
+    const ports = (Array.isArray(n?.ports) ? n.ports : []).slice(0, MAX_PORTS_PER_NODE).map((p, pi) => {
+      const rawPid = String(p?.id || '').trim()
+      const pid = normalizeTopologyId(rawPid, 'port', usedPortIds)
+      if (rawPid && !pMap.has(rawPid)) pMap.set(rawPid, pid)
+      pMap.set(pid, pid)
+      return {
+        id: pid,
+        name: String(p?.name || '').trim().slice(0, 24) || buildNextPort(type, pi).name,
+        role: normalizePortRole(p?.role),
+        rate: String(p?.rate || '').trim().slice(0, 24)
+      }
+    })
+    portIdMapByNode.set(nid, pMap)
     portSetByNode.set(nid, new Set(ports.map(p => p.id)))
     return {
       id: nid,
       type,
-      name: String(n.name || '').trim().slice(0, 64) || meta.defaultName || `设备 ${ni + 1}`,
-      subtitle: String(n.subtitle || '').trim().slice(0, 80),
-      ip: String(n.ip || '').trim().slice(0, 80),
-      icon: cleanIconRef(n.icon),
-      color: TOPOLOGY_COLOR_MAP[n.color] ? n.color : meta.defaultColor,
-      size: n.size === 'compact' ? 'compact' : 'normal',
-      url: cleanHttpUrl(n.url),
-      notes: String(n.notes || '').trim().slice(0, 500),
-      x: clampCoord(n.x, 0),
-      y: clampCoord(n.y, 0),
+      name: String(n?.name || '').trim().slice(0, 64) || meta.defaultName || `设备 ${ni + 1}`,
+      subtitle: String(n?.subtitle || '').trim().slice(0, 80),
+      ip: String(n?.ip || '').trim().slice(0, 80),
+      icon: cleanIconRef(n?.icon),
+      color: TOPOLOGY_COLOR_MAP[n?.color] ? n.color : meta.defaultColor,
+      size: n?.size === 'compact' ? 'compact' : 'normal',
+      url: cleanHttpUrl(n?.url),
+      notes: String(n?.notes || '').trim().slice(0, 500),
+      x: clampCoord(n?.x, 0),
+      y: clampCoord(n?.y, 0),
       ports
     }
   })
 
   const validPorts = new Set(['top', 'right', 'bottom', 'left'])
   const validStyles = new Set(['orthogonal', 'bezier', 'straight'])
-  const edges = (Array.isArray(canvas?.edges) ? canvas.edges : [])
-    .filter(e => e && e.source && e.target && e.source !== e.target && portSetByNode.has(e.source) && portSetByNode.has(e.target))
-    .slice(0, 400)
-    .map(e => {
-      const srcPorts = portSetByNode.get(e.source)
-      const dstPorts = portSetByNode.get(e.target)
-      return {
-        id: e.id || createTopologyId('edge'),
-        source: e.source,
-        source_port: validPorts.has(e.source_port) ? e.source_port : 'right',
-        source_interface_id: e.source_interface_id && srcPorts.has(e.source_interface_id) ? e.source_interface_id : '',
-        target: e.target,
-        target_port: validPorts.has(e.target_port) ? e.target_port : 'left',
-        target_interface_id: e.target_interface_id && dstPorts.has(e.target_interface_id) ? e.target_interface_id : '',
-        label: String(e.label || '').trim().slice(0, 48),
-        style: validStyles.has(e.style) ? e.style : 'orthogonal',
-        dashed: Boolean(e.dashed),
-        animated: Boolean(e.animated),
-        color: TOPOLOGY_COLOR_MAP[e.color] ? e.color : 'brand'
-      }
+  const usedEdgeIds = new Set()
+  const edges = []
+  for (const e of (Array.isArray(canvas?.edges) ? canvas.edges : [])) {
+    if (!e || edges.length >= 400) break
+    const src = nodeIdMap.get(String(e.source || '').trim()) || ''
+    const dst = nodeIdMap.get(String(e.target || '').trim()) || ''
+    if (!src || !dst || src === dst || !portSetByNode.has(src) || !portSetByNode.has(dst)) continue
+    const srcPortMap = portIdMapByNode.get(src)
+    const dstPortMap = portIdMapByNode.get(dst)
+    const srcPorts = portSetByNode.get(src)
+    const dstPorts = portSetByNode.get(dst)
+    const rawSrcIface = String(e.source_interface_id || '').trim()
+    const rawDstIface = String(e.target_interface_id || '').trim()
+    const resolvedSrcIface = rawSrcIface ? (srcPortMap?.get(rawSrcIface) || '') : ''
+    const resolvedDstIface = rawDstIface ? (dstPortMap?.get(rawDstIface) || '') : ''
+    edges.push({
+      id: normalizeTopologyId(e.id, 'edge', usedEdgeIds),
+      source: src,
+      source_port: validPorts.has(e.source_port) ? e.source_port : 'right',
+      source_interface_id: resolvedSrcIface && srcPorts.has(resolvedSrcIface) ? resolvedSrcIface : '',
+      target: dst,
+      target_port: validPorts.has(e.target_port) ? e.target_port : 'left',
+      target_interface_id: resolvedDstIface && dstPorts.has(resolvedDstIface) ? resolvedDstIface : '',
+      label: String(e.label || '').trim().slice(0, 48),
+      style: validStyles.has(e.style) ? e.style : 'orthogonal',
+      dashed: Boolean(e.dashed),
+      animated: Boolean(e.animated),
+      color: TOPOLOGY_COLOR_MAP[e.color] ? e.color : 'brand'
     })
+  }
 
   return {
-    id: canvas?.id || createTopologyId('canvas'),
+    id: normalizeTopologyId(canvas?.id, 'canvas', usedCanvasIds),
     name,
     description,
     updated_at: new Date().toISOString(),
@@ -884,6 +965,27 @@ export function sanitizeCanvasForSave(canvas, index = 0) {
     zones,
     nodes,
     edges
+  }
+}
+
+export function sanitizeDocumentForSave(canvases, activeCanvasId = '') {
+  const rawList = Array.isArray(canvases) && canvases.length
+    ? canvases.slice(0, 32)
+    : [createEmptyCanvas('家庭网络拓扑', '记录家庭网络结构与设备连接关系')]
+  const usedCanvasIds = new Set()
+  const canvasIdMap = new Map()
+  const cleaned = rawList.map((c, idx) => {
+    const rawId = String(c?.id || '').trim()
+    const item = sanitizeCanvasForSave(c, idx, usedCanvasIds)
+    if (rawId && !canvasIdMap.has(rawId)) canvasIdMap.set(rawId, item.id)
+    canvasIdMap.set(item.id, item.id)
+    return item
+  })
+  const mappedActive = canvasIdMap.get(String(activeCanvasId || '').trim())
+  return {
+    version: 1,
+    active_canvas_id: mappedActive || cleaned[0].id,
+    canvases: cleaned
   }
 }
 

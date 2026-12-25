@@ -22,6 +22,7 @@ import {
   parseImportedCanvasJSON,
   resizeNodePorts,
   sanitizeCanvasForSave,
+  sanitizeDocumentForSave,
   snapValue,
   stepCanvasRedo,
   stepCanvasUndo
@@ -249,4 +250,78 @@ test('computeMarqueeSelection and computeSelectionBounds accurately hit nodes, z
 
   const bounds = computeSelectionBounds(canvas, inner.nodeIds, inner.zoneIds)
   assert.ok(bounds && bounds.x === 100 && bounds.y === 100 && bounds.width === 452 && bounds.height === 82)
+})
+
+test('sanitizeDocumentForSave repairs invalid/duplicate IDs, unsafe icon paths, and bare host URLs', () => {
+  const dirtyDoc = sanitizeDocumentForSave([
+    {
+      id: '画布 一',
+      name: '测试画布',
+      zones: [
+        { id: 'dup_z', title: '区域1', x: 0, y: 0, width: 100, height: 60 },
+        { id: 'dup_z', title: '区域2', x: 200, y: 0, width: 300, height: 200 }
+      ],
+      nodes: [
+        {
+          id: '路由 1',
+          type: 'router',
+          name: '主路由',
+          url: '192.168.1.1:8080',
+          icon: '/icons/builtin/network.svg',
+          x: 40,
+          y: 40,
+          ports: [{ id: '网口 1', name: 'LAN1', role: 'WAN', rate: '2.5G' }]
+        },
+        {
+          id: 'node_nas',
+          type: 'nas',
+          name: 'NAS',
+          url: 'javascript:alert(1)',
+          icon: '/icons/uploads/bad%20name.png',
+          x: 340,
+          y: 40,
+          ports: [{ id: 'p1', name: 'LAN1', role: 'lan', rate: '2.5G' }, { id: 'p1', name: 'LAN2', role: 'invalid', rate: '2.5G' }]
+        }
+      ],
+      edges: [
+        {
+          id: '边 1',
+          source: '路由 1',
+          source_interface_id: '网口 1',
+          target: 'node_nas',
+          target_interface_id: 'p1'
+        }
+      ]
+    },
+    {
+      id: '画布 一',
+      name: '第二张画布',
+      zones: [],
+      nodes: [],
+      edges: []
+    }
+  ], '画布 一')
+
+  assert.equal(dirtyDoc.canvases.length, 2)
+  const [c1, c2] = dirtyDoc.canvases
+  assert.match(c1.id, /^[a-zA-Z0-9_-]{1,64}$/)
+  assert.match(c2.id, /^[a-zA-Z0-9_-]{1,64}$/)
+  assert.notEqual(c1.id, c2.id)
+  assert.equal(dirtyDoc.active_canvas_id, c1.id)
+  assert.notEqual(c1.zones[0].id, c1.zones[1].id)
+  assert.equal(c1.zones[0].width, 120)
+  assert.equal(c1.zones[0].height, 80)
+  assert.equal(c1.nodes[0].url, 'http://192.168.1.1:8080')
+  assert.equal(c1.nodes[0].icon, '/icons/builtin/network.svg')
+  assert.equal(c1.nodes[1].url, '')
+  assert.equal(c1.nodes[1].icon, '')
+  assert.notEqual(c1.nodes[1].ports[0].id, c1.nodes[1].ports[1].id)
+  assert.equal(c1.nodes[0].ports[0].role, 'wan')
+  assert.equal(c1.nodes[1].ports[0].role, 'lan')
+  assert.equal(c1.nodes[1].ports[1].role, '')
+  assert.equal(c1.edges.length, 1)
+  assert.equal(c1.edges[0].source, c1.nodes[0].id)
+  assert.equal(c1.edges[0].source_interface_id, c1.nodes[0].ports[0].id)
+  assert.equal(c1.edges[0].target, c1.nodes[1].id)
+  assert.equal(c1.edges[0].target_interface_id, c1.nodes[1].ports[0].id)
 })

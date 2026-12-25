@@ -174,26 +174,42 @@
                     @change="emit('commit-history')"
                   />
                 </div>
-                <select
-                  class="topo-port-peer-select"
-                  :aria-label="`网口 ${port.name} 对应连接设备`"
-                  :value="currentPortTargetValue(port.id)"
-                  @change="onPortTargetChange(port.id, $event.target.value)"
-                >
-                  <option value="">— 空闲未连接 —</option>
-                  <optgroup v-for="other in otherNodes" :key="other.id" :label="other.name">
-                    <option
-                      v-for="op in (other.ports || [])"
-                      :key="`${other.id}|${op.id}`"
-                      :value="`${other.id}|${op.id}`"
+                <div class="topo-port-card-bottom">
+                  <div class="topo-port-role-toggle" role="group" :aria-label="`设置网口 ${port.name} 为 WAN 或 LAN`">
+                    <button
+                      v-for="r in PORT_ROLE_OPTIONS"
+                      :key="r.id"
+                      type="button"
+                      class="topo-port-role-btn mono"
+                      :class="[`is-${r.id}`, { active: (port.role || '') === r.id }]"
+                      :aria-pressed="(port.role || '') === r.id"
+                      :title="(port.role || '') === r.id ? `点击取消 ${r.label} 标记` : `设为 ${r.label} 口`"
+                      @click.stop="togglePortRole(port, r.id)"
                     >
-                      {{ other.name }} · {{ op.name }}{{ op.rate ? ` (${op.rate})` : '' }}{{ isRemotePortOccupied(other.id, op.id, port.id) ? ' [已接]' : '' }}
-                    </option>
-                    <option :value="`${other.id}|`">
-                      {{ other.name }}（整机接入）
-                    </option>
-                  </optgroup>
-                </select>
+                      {{ r.label }}
+                    </button>
+                  </div>
+                  <select
+                    class="topo-port-peer-select"
+                    :aria-label="`网口 ${port.name} 对应连接设备`"
+                    :value="currentPortTargetValue(port.id)"
+                    @change="onPortTargetChange(port.id, $event.target.value)"
+                  >
+                    <option value="">— 空闲未连接 —</option>
+                    <optgroup v-for="other in otherNodes" :key="other.id" :label="other.name">
+                      <option
+                        v-for="op in (other.ports || [])"
+                        :key="`${other.id}|${op.id}`"
+                        :value="`${other.id}|${op.id}`"
+                      >
+                        {{ other.name }} · {{ op.name }}{{ op.role ? ` [${op.role.toUpperCase()}]` : '' }}{{ op.rate ? ` (${op.rate})` : '' }}{{ isRemotePortOccupied(other.id, op.id, port.id) ? ' [已接]' : '' }}
+                      </option>
+                      <option :value="`${other.id}|`">
+                        {{ other.name }}（整机接入）
+                      </option>
+                    </optgroup>
+                  </select>
+                </div>
               </div>
             </div>
             <p v-else class="topo-port-empty-tip">当前为简洁卡片（0 网口），点击 + 可为设备添加物理或虚拟网口面板。</p>
@@ -331,6 +347,9 @@
                       :style="portDotStyle(port.id)"
                     />
                     {{ port.name }}
+                    <span v-if="port.role" class="topo-port-role-badge mono" :class="`is-${port.role}`">
+                      {{ port.role.toUpperCase() }}
+                    </span>
                   </span>
                   <span v-if="port.rate" class="topo-port-rate-pill mono">{{ port.rate }}</span>
                 </div>
@@ -431,7 +450,7 @@
               >
                 <option value="">整机侧边锚点</option>
                 <option v-for="p in (edgeSourceNode?.ports || [])" :key="p.id" :value="p.id">
-                  {{ p.name }}{{ p.rate ? ` (${p.rate})` : '' }}
+                  {{ p.name }}{{ p.role ? ` [${p.role.toUpperCase()}]` : '' }}{{ p.rate ? ` (${p.rate})` : '' }}
                 </option>
               </select>
             </div>
@@ -445,7 +464,7 @@
               >
                 <option value="">整机侧边锚点</option>
                 <option v-for="p in (edgeTargetNode?.ports || [])" :key="p.id" :value="p.id">
-                  {{ p.name }}{{ p.rate ? ` (${p.rate})` : '' }}
+                  {{ p.name }}{{ p.role ? ` [${p.role.toUpperCase()}]` : '' }}{{ p.rate ? ` (${p.rate})` : '' }}
                 </option>
               </select>
             </div>
@@ -761,6 +780,7 @@ import {
 import {
   MAX_PORTS_PER_NODE,
   PORT_RATE_PRESETS,
+  PORT_ROLE_OPTIONS,
   TOPOLOGY_COLORS,
   TOPOLOGY_EDGE_STYLES,
   TOPOLOGY_NODE_TYPE_MAP,
@@ -972,6 +992,11 @@ function isRemotePortOccupied(remoteNodeId, remotePortId, localPortId) {
       (e.target === remoteNodeId && e.target_interface_id === remotePortId)
     )
   })
+}
+
+function togglePortRole(port, roleId) {
+  const nextRole = (port.role || '') === roleId ? '' : roleId
+  emit('update-port', { portId: port.id, patch: { role: nextRole }, commit: true })
 }
 
 function onPortTargetChange(portId, rawValue) {
@@ -1313,14 +1338,97 @@ async function copyText(text) {
   font-size: 11px;
 }
 
+.topo-port-card-bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topo-port-role-toggle {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.topo-port-role-btn {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--faint);
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.topo-port-role-btn + .topo-port-role-btn {
+  border-left: 1px solid var(--line);
+}
+
+.topo-port-role-btn:hover {
+  color: var(--ink);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.topo-port-role-btn.is-wan.active {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+
+.topo-port-role-btn.is-lan.active {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+}
+
+.theme-light .topo-port-role-btn.is-wan.active {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
+.theme-light .topo-port-role-btn.is-lan.active {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+}
+
 .topo-port-peer-select {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 5px 7px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--input-bg);
   color: var(--ink);
   font-size: 11.5px;
+}
+
+.topo-port-role-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 4px;
+  line-height: 1.5;
+}
+
+.topo-port-role-badge.is-wan {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.topo-port-role-badge.is-lan {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+}
+
+.theme-light .topo-port-role-badge.is-wan {
+  color: #b45309;
+}
+
+.theme-light .topo-port-role-badge.is-lan {
+  color: #047857;
 }
 
 .topo-port-empty-tip {

@@ -255,8 +255,8 @@ func TestTopologyVMAndPortMappingRoundTrip(t *testing.T) {
 					Type: "modem",
 					Name: "光猫",
 					Ports: []TopologyPort{
-						{ID: "pon", Name: "PON", Rate: "光纤"},
-						{ID: "lan1", Name: "LAN1", Rate: "2.5G"},
+						{ID: "pon", Name: "PON", Role: "wan", Rate: "光纤"},
+						{ID: "lan1", Name: "LAN1", Role: "lan", Rate: "2.5G"},
 					},
 					X: 100,
 					Y: 60,
@@ -266,8 +266,8 @@ func TestTopologyVMAndPortMappingRoundTrip(t *testing.T) {
 					Type: "vm",
 					Name: "OpenWrt 软路由",
 					Ports: []TopologyPort{
-						{ID: "eth0", Name: "eth0", Rate: "2.5G WAN"},
-						{ID: "eth1", Name: "eth1", Rate: "2.5G LAN"},
+						{ID: "eth0", Name: "eth0", Role: "WAN", Rate: "2.5G"},
+						{ID: "eth1", Name: "eth1", Role: "LAN", Rate: "2.5G"},
 					},
 					X: 100,
 					Y: 260,
@@ -306,6 +306,9 @@ func TestTopologyVMAndPortMappingRoundTrip(t *testing.T) {
 	}
 	if len(loaded.Canvases[0].Nodes[0].Ports) != 2 || loaded.Canvases[0].Edges[0].SourceInterfaceID != "lan1" || loaded.Canvases[0].Edges[0].TargetInterfaceID != "eth0" {
 		t.Fatalf("expected port mapping preserved: %+v", loaded.Canvases[0])
+	}
+	if loaded.Canvases[0].Nodes[1].Ports[0].Role != "wan" || loaded.Canvases[0].Nodes[1].Ports[1].Role != "lan" {
+		t.Fatalf("expected port roles normalized to wan/lan: %+v", loaded.Canvases[0].Nodes[1].Ports)
 	}
 }
 

@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
+
+var errTopologyWrite = errors.New("网络拓扑数据保存失败")
 
 const (
 	topologyFileName         = "topology.json"
@@ -62,6 +65,7 @@ type TopologyZone struct {
 type TopologyPort struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Role string `json:"role,omitempty"`
 	Rate string `json:"rate,omitempty"`
 }
 
@@ -141,6 +145,11 @@ var (
 		"":        true,
 		"normal":  true,
 		"compact": true,
+	}
+	validTopologyPortRoles = map[string]bool{
+		"":    true,
+		"wan": true,
+		"lan": true,
 	}
 )
 
@@ -378,6 +387,10 @@ func normalizeTopologyDocument(doc TopologyDocument) (TopologyDocument, error) {
 					if pname == "" || len([]rune(pname)) > 24 {
 						return TopologyDocument{}, errors.New("网口名称不能为空且不超过 24 个字符")
 					}
+					prole := strings.ToLower(strings.TrimSpace(p.Role))
+					if !validTopologyPortRoles[prole] {
+						prole = ""
+					}
 					prate := strings.TrimSpace(p.Rate)
 					if len([]rune(prate)) > 24 {
 						return TopologyDocument{}, errors.New("网口速率标签不超过 24 个字符")
@@ -385,6 +398,7 @@ func normalizeTopologyDocument(doc TopologyDocument) (TopologyDocument, error) {
 					ports = append(ports, TopologyPort{
 						ID:   pid,
 						Name: pname,
+						Role: prole,
 						Rate: prate,
 					})
 				}
@@ -539,8 +553,12 @@ func (a *Admin) writeTopology(doc TopologyDocument) (TopologyDocument, error) {
 	}
 	a.topologyMu.Lock()
 	defer a.topologyMu.Unlock()
-	if err := writeJSON(a.topologyPath(), normalized); err != nil {
-		return TopologyDocument{}, errors.New("网络拓扑数据保存失败")
+	targetPath := a.topologyPath()
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0700); err != nil {
+		return TopologyDocument{}, errTopologyWrite
+	}
+	if err := writeJSON(targetPath, normalized); err != nil {
+		return TopologyDocument{}, errTopologyWrite
 	}
 	return normalized, nil
 }
@@ -567,7 +585,11 @@ func (a *Admin) putTopology(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := a.writeTopology(incoming)
 	if err != nil {
-		apiError(w, 400, err.Error())
+		code := 400
+		if errors.Is(err, errTopologyWrite) {
+			code = 500
+		}
+		apiError(w, code, err.Error())
 		return
 	}
 	jsonResponse(w, 200, saved)

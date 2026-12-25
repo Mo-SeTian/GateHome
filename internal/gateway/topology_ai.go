@@ -74,8 +74,8 @@ const topologyAIInstruction = `你是 GateHome 控制台的「AI 网络拓扑架
         "x": 380,
         "y": 240,
         "ports": [
-          { "id": "port_r_wan", "name": "WAN", "rate": "2.5G" },
-          { "id": "port_r_lan1", "name": "LAN1", "rate": "2.5G" }
+          { "id": "port_r_wan", "name": "WAN", "role": "wan", "rate": "2.5G" },
+          { "id": "port_r_lan1", "name": "LAN1", "role": "lan", "rate": "2.5G" }
         ]
       }
     ],
@@ -554,10 +554,15 @@ func repairAndValidateAICanvas(aiCanvas TopologyCanvas, base TopologyCanvas, mod
 				if pname == "" {
 					pname = fmt.Sprintf("P%d", pi+1)
 				}
+				prole := strings.ToLower(strings.TrimSpace(p.Role))
+				if !validTopologyPortRoles[prole] {
+					prole = ""
+				}
 				prate := truncateRunes(p.Rate, 24)
 				ports = append(ports, TopologyPort{
 					ID:   pid,
 					Name: pname,
+					Role: prole,
 					Rate: prate,
 				})
 				pSet[pid] = true
