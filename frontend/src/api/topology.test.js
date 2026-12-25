@@ -6,6 +6,8 @@ import {
   commitCanvasHistory,
   computeEdgePath,
   computeFitViewport,
+  computeMarqueeSelection,
+  computeSelectionBounds,
   createCanvasHistory,
   createDefaultPorts,
   createEmptyCanvas,
@@ -221,4 +223,30 @@ test('Word-style canvas history supports multi-step undo, redo, live uncommitted
   history = commitCanvasHistory(history, canvas)
   assert.equal(canRedoCanvasHistory(history, canvas), false)
   assert.equal(history.stack.length, 3)
+})
+
+test('computeMarqueeSelection and computeSelectionBounds accurately hit nodes, zones, and bounding frame', () => {
+  const canvas = {
+    zones: [
+      { id: 'z1', title: '弱电箱', x: 60, y: 40, width: 520, height: 220 },
+      { id: 'z2', title: '书房', x: 700, y: 40, width: 320, height: 220 }
+    ],
+    nodes: [
+      { id: 'n1', type: 'modem', name: '光猫', x: 100, y: 100, ports: [] },
+      { id: 'n2', type: 'router', name: '主路由', x: 340, y: 100, ports: [] },
+      { id: 'n3', type: 'nas', name: 'NAS', x: 760, y: 100, ports: [] }
+    ]
+  }
+  // Box covering n1 and n2 inside z1 without hitting z1 header at (68,48) -> selects only n1 and n2
+  const inner = computeMarqueeSelection(canvas, { x1: 90, y1: 90, x2: 560, y2: 200 })
+  assert.deepEqual(inner.nodeIds, ['n1', 'n2'])
+  assert.deepEqual(inner.zoneIds, [])
+
+  // Box enclosing entire z1 -> selects n1, n2 AND z1
+  const fullZone = computeMarqueeSelection(canvas, { x1: 40, y1: 20, x2: 600, y2: 280 })
+  assert.deepEqual(fullZone.nodeIds, ['n1', 'n2'])
+  assert.deepEqual(fullZone.zoneIds, ['z1'])
+
+  const bounds = computeSelectionBounds(canvas, inner.nodeIds, inner.zoneIds)
+  assert.ok(bounds && bounds.x === 100 && bounds.y === 100 && bounds.width === 452 && bounds.height === 82)
 })

@@ -620,7 +620,7 @@
             </div>
           </div>
 
-          <p class="topo-hint">提示：拖动区域标题栏会自动连带移动落在区域内部的设备节点；拖动右下角可自由调整区域大小。</p>
+          <p class="topo-hint">提示：拖动区域框（标题栏或区域内空白处）会自动连带移动落在区域内部的全部设备；按住 Alt 拖动可仅移动区域框；拖动右下角可自由调整区域大小。</p>
 
           <div class="topo-action-bar">
             <button type="button" class="btn btn-danger btn-sm" @click="emit('delete-selected')">

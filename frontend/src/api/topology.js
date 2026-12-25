@@ -140,6 +140,77 @@ export function getNodeDimensions(node) {
   return { width: layout.width, height: layout.height }
 }
 
+function rectsIntersect(a, b) {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY
+}
+
+function rectContains(outer, inner) {
+  return outer.minX <= inner.minX && outer.maxX >= inner.maxX && outer.minY <= inner.minY && outer.maxY >= inner.maxY
+}
+
+export function computeMarqueeSelection(canvas, rect) {
+  const nodeIds = []
+  const zoneIds = []
+  if (!canvas || !rect) return { nodeIds, zoneIds }
+  const box = {
+    minX: Math.min(rect.x1, rect.x2),
+    minY: Math.min(rect.y1, rect.y2),
+    maxX: Math.max(rect.x1, rect.x2),
+    maxY: Math.max(rect.y1, rect.y2)
+  }
+  for (const n of canvas.nodes || []) {
+    const { width, height } = getNodeDimensions(n)
+    const nb = { minX: n.x, minY: n.y, maxX: n.x + width, maxY: n.y + height }
+    if (rectsIntersect(box, nb)) {
+      nodeIds.push(n.id)
+    }
+  }
+  for (const z of canvas.zones || []) {
+    const zb = { minX: z.x, minY: z.y, maxX: z.x + z.width, maxY: z.y + z.height }
+    const headerBox = { minX: z.x + 8, minY: z.y + 8, maxX: z.x + Math.min(180, z.width - 8), maxY: z.y + 38 }
+    if (rectContains(box, zb) || rectsIntersect(box, headerBox)) {
+      zoneIds.push(z.id)
+    }
+  }
+  return { nodeIds, zoneIds }
+}
+
+export function computeSelectionBounds(canvas, nodeIds = [], zoneIds = []) {
+  if (!canvas) return null
+  const nodeSet = new Set(nodeIds)
+  const zoneSet = new Set(zoneIds)
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let count = 0
+
+  for (const n of canvas.nodes || []) {
+    if (!nodeSet.has(n.id)) continue
+    const { width, height } = getNodeDimensions(n)
+    minX = Math.min(minX, n.x)
+    minY = Math.min(minY, n.y)
+    maxX = Math.max(maxX, n.x + width)
+    maxY = Math.max(maxY, n.y + height)
+    count++
+  }
+  for (const z of canvas.zones || []) {
+    if (!zoneSet.has(z.id)) continue
+    minX = Math.min(minX, z.x)
+    minY = Math.min(minY, z.y)
+    maxX = Math.max(maxX, z.x + z.width)
+    maxY = Math.max(maxY, z.y + z.height)
+    count++
+  }
+  if (!count) return null
+  return {
+    x: minX,
+    y: minY,
+    width: maxX - minX,
+    height: maxY - minY
+  }
+}
+
 export function snapValue(value, enabled, grid = GRID_SIZE) {
   if (!enabled) return Math.round(value * 10) / 10
   return Math.round(value / grid) * grid

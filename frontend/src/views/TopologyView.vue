@@ -173,6 +173,7 @@
         :class="{
           'is-panning': interaction?.kind === 'pan',
           'is-connecting': interaction?.kind === 'connect',
+          'is-box-selecting': editMode && (boxSelectMode || interaction?.kind === 'marquee'),
           'show-grid': showGrid
         }"
         :style="stageGridStyle"
@@ -453,6 +454,31 @@
               />
             </template>
           </div>
+
+          <!-- 4. Multi-Selection Group Frame (Batch Move Handle) -->
+          <div
+            v-if="editMode && groupFrameBounds"
+            class="topo-group-frame"
+            :style="groupFrameStyle"
+          >
+            <button
+              type="button"
+              class="topo-group-handle"
+              title="按住此处或任意选中设备即可整块拖动"
+              @pointerdown.stop="onGroupFramePointerDown"
+            >
+              <Move :size="12" />
+              <span>拖动整体移动（已选 {{ multiSelectedCount }} 项）</span>
+            </button>
+          </div>
+
+          <!-- 5. Live Marquee Selection Rectangle -->
+          <div
+            v-if="marqueeStyle"
+            class="topo-marquee"
+            :style="marqueeStyle"
+            aria-hidden="true"
+          />
         </div>
 
         <!-- Floating Bottom Controls Bar -->
@@ -467,6 +493,18 @@
             <span class="topo-bar-sep" />
           </template>
           <template v-if="editMode">
+            <button
+              type="button"
+              class="topo-bar-pill-btn"
+              :class="{ active: boxSelectMode }"
+              :aria-pressed="boxSelectMode"
+              title="开启后直接拖拽画布框选一整块区域批量移动（也可随时按住 Shift 拖拽框选）"
+              @click="boxSelectMode = !boxSelectMode"
+            >
+              <BoxSelect :size="14" />
+              <span>{{ boxSelectMode ? '框选中' : '框选移动' }}</span>
+            </button>
+            <span class="topo-bar-sep" />
             <button
               type="button"
               class="topo-bar-btn"
@@ -515,8 +553,44 @@
           </button>
         </div>
 
+        <!-- Batch Multi-Selection Action Banner -->
+        <div v-if="editMode && hasGroupSelection" class="topo-port-tooltip is-interactive topo-batch-banner" @pointerdown.stop>
+          <Move :size="13" class="topo-trace-icon" />
+          <span>已框选</span>
+          <code v-if="multiSelection.nodeIds.length" class="mono">{{ multiSelection.nodeIds.length }} 个设备</code>
+          <span v-if="multiSelection.nodeIds.length && multiSelection.zoneIds.length">·</span>
+          <code v-if="multiSelection.zoneIds.length" class="mono">{{ multiSelection.zoneIds.length }} 个区域</code>
+          <span class="topo-port-tooltip-muted">拖动任意选中项或用方向键整体移动</span>
+          <button
+            v-if="multiSelection.nodeIds.length >= 1"
+            type="button"
+            class="topo-trace-action"
+            title="新建一个区域分组框包裹当前选中的设备"
+            @click="wrapMultiSelectionInZone"
+          >
+            建区域框
+          </button>
+          <button
+            type="button"
+            class="topo-trace-action is-danger"
+            title="删除当前选中的全部设备与区域 (Delete)"
+            @click="deleteMultiSelection"
+          >
+            批量删除
+          </button>
+          <button
+            type="button"
+            class="topo-trace-close"
+            title="取消框选 (Esc)"
+            aria-label="取消框选"
+            @click="clearMultiSelection"
+          >
+            <X :size="12" />
+          </button>
+        </div>
+
         <!-- Active Port Path Trace Banner -->
-        <div v-if="tracedBannerInfo" class="topo-port-tooltip is-interactive" @pointerdown.stop>
+        <div v-else-if="tracedBannerInfo" class="topo-port-tooltip is-interactive" @pointerdown.stop>
           <Route :size="13" class="topo-trace-icon" />
           <span>{{ tracedBannerInfo.prefix }}</span>
           <code class="mono">{{ tracedBannerInfo.source }}</code>
@@ -553,11 +627,14 @@
         </div>
 
         <!-- Subtle Contextual Hint Pill -->
+        <div v-else-if="editMode && boxSelectMode" class="topo-edit-hint">
+          <span>框选模式已开启：在画布拖出矩形框选一整块设备与区域 · 拖动选中区域即可整体移动 · Esc 退出</span>
+        </div>
         <div v-else-if="activeCanvas?.nodes.length && (!showAllEdges && hasPortBoundEdges)" class="topo-edit-hint">
-          <span>{{ editMode ? '点击网口显示连线路径 · 按住拖出网口新建连线 · Ctrl+Z 回退' : '点击已插线网口即可显示对应连线路径 · 点击左下角可切换全部连线' }}</span>
+          <span>{{ editMode ? '点击网口显线 · 按住 Shift 或点左下角「框选移动」整块拖动 · 拖区域框可连带内部设备' : '点击已插线网口即可显示对应连线路径 · 点击左下角可切换全部连线' }}</span>
         </div>
         <div v-else-if="editMode && activeCanvas?.nodes.length" class="topo-edit-hint">
-          <span>双击改名 · 拖网口槽连线 · Ctrl+Z 回退 / Ctrl+Shift+Z 前进 · Ctrl+S 保存</span>
+          <span>按住 Shift 或点「框选移动」整块拖动 · 拖区域框可连带内部设备 · Ctrl+Z 回退 · Ctrl+S 保存</span>
         </div>
       </section>
 
@@ -689,6 +766,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import {
   AppWindow,
   Box,
+  BoxSelect,
   Cloud,
   Cpu,
   Eye,
@@ -701,6 +779,7 @@ import {
   Magnet,
   Maximize2,
   Monitor,
+  Move,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -738,7 +817,9 @@ import {
   commitCanvasHistory,
   computeEdgePath,
   computeFitViewport,
+  computeMarqueeSelection,
   computePointsEdgePath,
+  computeSelectionBounds,
   createCanvasHistory,
   createDefaultPorts,
   createEmptyCanvas,
@@ -820,6 +901,7 @@ const editMode = ref(false)
 const showGrid = ref(true)
 const snapToGrid = ref(true)
 const showAllEdges = ref(false)
+const boxSelectMode = ref(false)
 const paletteCollapsed = ref(Boolean(compactMedia?.matches))
 const inspectorOpen = ref(!compactMedia?.matches)
 const aiPanelOpen = ref(false)
@@ -828,6 +910,8 @@ const iconPickerOpen = ref(false)
 const canvases = ref([])
 const activeCanvasId = ref('')
 const selection = ref(null) // { kind: 'node' | 'edge' | 'zone', id }
+const multiSelection = ref({ nodeIds: [], zoneIds: [] })
+const marqueeRect = ref(null) // { x1, y1, x2, y2 } in world coords
 const inlineEdit = ref(null) // { kind: 'node' | 'zone', id, value }
 const inlineInputRef = ref(null)
 
@@ -1046,13 +1130,77 @@ const draftEdgePath = computed(() => {
   ).d
 })
 
+const multiSelectedCount = computed(() =>
+  multiSelection.value.nodeIds.length + multiSelection.value.zoneIds.length
+)
+
+const hasGroupSelection = computed(() => multiSelectedCount.value >= 2)
+
+const groupFrameBounds = computed(() => {
+  if (!hasGroupSelection.value || !activeCanvas.value) return null
+  return computeSelectionBounds(
+    activeCanvas.value,
+    multiSelection.value.nodeIds,
+    multiSelection.value.zoneIds
+  )
+})
+
+const groupFrameStyle = computed(() => {
+  const b = groupFrameBounds.value
+  if (!b) return {}
+  const pad = 12
+  return {
+    left: `${b.x - pad}px`,
+    top: `${b.y - pad}px`,
+    width: `${b.width + pad * 2}px`,
+    height: `${b.height + pad * 2}px`
+  }
+})
+
+const marqueeStyle = computed(() => {
+  const r = marqueeRect.value
+  if (!r) return null
+  const left = Math.min(r.x1, r.x2)
+  const top = Math.min(r.y1, r.y2)
+  const width = Math.abs(r.x2 - r.x1)
+  const height = Math.abs(r.y2 - r.y1)
+  if (width < 2 && height < 2) return null
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${width}px`,
+    height: `${height}px`
+  }
+})
+
 function resolveNodeIcon(type) {
   const meta = TOPOLOGY_NODE_TYPE_MAP[type] || TOPOLOGY_NODE_TYPE_MAP.custom
   return ICON_COMPONENTS[meta.iconName] || Layers
 }
 
 function isSelected(kind, id) {
-  return selection.value?.kind === kind && selection.value?.id === id
+  if (selection.value?.kind === kind && selection.value?.id === id) return true
+  if (kind === 'node' && multiSelection.value.nodeIds.includes(id)) return true
+  if (kind === 'zone' && multiSelection.value.zoneIds.includes(id)) return true
+  return false
+}
+
+function clearMultiSelection() {
+  multiSelection.value = { nodeIds: [], zoneIds: [] }
+  marqueeRect.value = null
+}
+
+function pruneMultiSelection() {
+  if (!activeCanvas.value || !multiSelectedCount.value) return
+  const nodeSet = new Set(activeCanvas.value.nodes.map(n => n.id))
+  const zoneSet = new Set(activeCanvas.value.zones.map(z => z.id))
+  const nextNodes = multiSelection.value.nodeIds.filter(id => nodeSet.has(id))
+  const nextZones = multiSelection.value.zoneIds.filter(id => zoneSet.has(id))
+  if (nextNodes.length + nextZones.length < 2) {
+    clearMultiSelection()
+  } else {
+    multiSelection.value = { nodeIds: nextNodes, zoneIds: nextZones }
+  }
 }
 
 function nodeStyle(node) {
@@ -1150,6 +1298,7 @@ function applyCanvasSnapshot(snapshot) {
       (selection.value.kind === 'zone' && c.zones.some(z => z.id === selection.value.id))
     if (!exists) selection.value = null
   }
+  pruneMultiSelection()
 }
 
 function undo() {
@@ -1266,6 +1415,7 @@ function switchCanvas(id) {
   activeCanvasId.value = id
   selection.value = null
   pinnedPort.value = null
+  clearMultiSelection()
   if (activeCanvas.value) {
     ensureHistoryForCanvas(activeCanvas.value)
   }
@@ -1344,6 +1494,8 @@ function toggleEditMode() {
     }
   } else {
     cancelInlineRename()
+    boxSelectMode.value = false
+    clearMultiSelection()
     interaction.value = null
   }
 }
@@ -1538,13 +1690,98 @@ function onStageDrop(event) {
 
 // ==================== Pointer Interactions ====================
 
+function startMarqueeInteraction(event) {
+  const startWorld = screenToWorld(event.clientX, event.clientY)
+  selection.value = null
+  pinnedPort.value = null
+  clearMultiSelection()
+  marqueeRect.value = { x1: startWorld.x, y1: startWorld.y, x2: startWorld.x, y2: startWorld.y }
+  interaction.value = {
+    kind: 'marquee',
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    startWorld,
+    moved: false
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function startGroupDragInteraction(event) {
+  if (!activeCanvas.value || !hasGroupSelection.value) return
+  const nodeSet = new Set(multiSelection.value.nodeIds)
+  const zoneSet = new Set(multiSelection.value.zoneIds)
+  const nodes = activeCanvas.value.nodes
+    .filter(n => nodeSet.has(n.id))
+    .map(n => ({ id: n.id, originX: n.x, originY: n.y }))
+  const zones = activeCanvas.value.zones
+    .filter(z => zoneSet.has(z.id))
+    .map(z => ({ id: z.id, originX: z.x, originY: z.y }))
+  const anchor = nodes[0] || zones[0]
+  if (!anchor) return
+  interaction.value = {
+    kind: 'drag-group',
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    anchorOriginX: anchor.originX,
+    anchorOriginY: anchor.originY,
+    nodes,
+    zones,
+    moved: false
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+}
+
+function toggleItemInMultiSelection(kind, id) {
+  const nodeSet = new Set(multiSelection.value.nodeIds)
+  const zoneSet = new Set(multiSelection.value.zoneIds)
+  if (!nodeSet.size && !zoneSet.size && selection.value) {
+    if (selection.value.kind === 'node') nodeSet.add(selection.value.id)
+    else if (selection.value.kind === 'zone') zoneSet.add(selection.value.id)
+  }
+  if (kind === 'node') {
+    if (nodeSet.has(id)) nodeSet.delete(id)
+    else nodeSet.add(id)
+  } else if (kind === 'zone') {
+    if (zoneSet.has(id)) zoneSet.delete(id)
+    else zoneSet.add(id)
+  }
+  const nextNodes = Array.from(nodeSet)
+  const nextZones = Array.from(zoneSet)
+  if (nextNodes.length + nextZones.length >= 2) {
+    selection.value = null
+    multiSelection.value = { nodeIds: nextNodes, zoneIds: nextZones }
+  } else if (nextNodes.length === 1) {
+    clearMultiSelection()
+    selection.value = { kind: 'node', id: nextNodes[0] }
+  } else if (nextZones.length === 1) {
+    clearMultiSelection()
+    selection.value = { kind: 'zone', id: nextZones[0] }
+  } else {
+    clearMultiSelection()
+    selection.value = null
+  }
+}
+
+function onGroupFramePointerDown(event) {
+  if (!editMode.value || event.button !== 0) return
+  cancelInlineRename()
+  startGroupDragInteraction(event)
+}
+
 function onStagePointerDown(event) {
   if (event.button !== 0 && event.button !== 1) return
   stageRef.value?.focus({ preventScroll: true })
   cancelInlineRename()
+  if (event.button === 0 && editMode.value && (boxSelectMode.value || event.shiftKey)) {
+    startMarqueeInteraction(event)
+    return
+  }
   if (event.button === 0) {
     selection.value = null
     pinnedPort.value = null
+    clearMultiSelection()
   }
   interaction.value = {
     kind: 'pan',
@@ -1562,6 +1799,15 @@ function onNodePointerDown(event, node) {
   if (event.button !== 0) return
   if (inlineEdit.value?.kind === 'node' && inlineEdit.value.id === node.id) return
   cancelInlineRename()
+  if (editMode.value && event.shiftKey) {
+    toggleItemInMultiSelection('node', node.id)
+    return
+  }
+  if (editMode.value && hasGroupSelection.value && multiSelection.value.nodeIds.includes(node.id)) {
+    startGroupDragInteraction(event)
+    return
+  }
+  clearMultiSelection()
   if (pinnedPort.value && pinnedPort.value.nodeId !== node.id && !isNodePathEndpoint(node.id)) {
     pinnedPort.value = null
   }
@@ -1587,15 +1833,29 @@ function onZonePointerDown(event, zone) {
   if (event.button !== 0) return
   if (inlineEdit.value?.kind === 'zone' && inlineEdit.value.id === zone.id) return
   cancelInlineRename()
+  const fromHeader = Boolean(event.target.closest?.('.topo-zone-header'))
+  // When in box-select mode (or holding Shift on zone body), allow starting marquee selection inside a zone
+  if (editMode.value && !fromHeader && (boxSelectMode.value || event.shiftKey)) {
+    startMarqueeInteraction(event)
+    return
+  }
+  if (editMode.value && event.shiftKey && fromHeader) {
+    toggleItemInMultiSelection('zone', zone.id)
+    return
+  }
+  if (editMode.value && hasGroupSelection.value && multiSelection.value.zoneIds.includes(zone.id)) {
+    startGroupDragInteraction(event)
+    return
+  }
+  clearMultiSelection()
   selection.value = { kind: 'zone', id: zone.id }
   if (!editMode.value) {
     revealInspectorUnlessAI()
     return
   }
-  // Dragging from header moves contained nodes along with the zone
-  const fromHeader = Boolean(event.target.closest?.('.topo-zone-header'))
+  // Dragging a zone (header or body) moves all contained nodes together; hold Alt to move only the zone frame
   const containedNodes = []
-  if (fromHeader && activeCanvas.value) {
+  if (!event.altKey && activeCanvas.value) {
     for (const n of activeCanvas.value.nodes) {
       const dims = getNodeDimensions(n)
       const cx = n.x + dims.width / 2
@@ -1796,8 +2056,48 @@ function onWindowPointerMove(event) {
     return
   }
 
+  if (state.kind === 'marquee') {
+    if (Math.abs(event.clientX - state.startClientX) > 4 || Math.abs(event.clientY - state.startClientY) > 4) {
+      state.moved = true
+    }
+    const worldPt = screenToWorld(event.clientX, event.clientY)
+    marqueeRect.value = {
+      x1: state.startWorld.x,
+      y1: state.startWorld.y,
+      x2: worldPt.x,
+      y2: worldPt.y
+    }
+    if (state.moved) {
+      multiSelection.value = computeMarqueeSelection(activeCanvas.value, marqueeRect.value)
+    }
+    return
+  }
+
   const dx = (event.clientX - state.startClientX) / viewport.value.zoom
   const dy = (event.clientY - state.startClientY) / viewport.value.zoom
+
+  if (state.kind === 'drag-group') {
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.moved = true
+    const snappedAnchorX = snapValue(state.anchorOriginX + dx, snapToGrid.value)
+    const snappedAnchorY = snapValue(state.anchorOriginY + dy, snapToGrid.value)
+    const deltaX = snappedAnchorX - state.anchorOriginX
+    const deltaY = snappedAnchorY - state.anchorOriginY
+    for (const item of state.nodes) {
+      const n = activeCanvas.value.nodes.find(node => node.id === item.id)
+      if (n) {
+        n.x = Math.round((item.originX + deltaX) * 10) / 10
+        n.y = Math.round((item.originY + deltaY) * 10) / 10
+      }
+    }
+    for (const item of state.zones) {
+      const z = activeCanvas.value.zones.find(zone => zone.id === item.id)
+      if (z) {
+        z.x = Math.round((item.originX + deltaX) * 10) / 10
+        z.y = Math.round((item.originY + deltaY) * 10) / 10
+      }
+    }
+    return
+  }
 
   if (state.kind === 'drag-node') {
     const node = activeCanvas.value.nodes.find(n => n.id === state.nodeId)
@@ -1909,11 +2209,32 @@ function onWindowPointerUp() {
     return
   }
 
-  if (state.kind === 'pan' && !state.moved && isCompactLayout.value) {
+  if (state.kind === 'marquee') {
+    const finalSel = state.moved && marqueeRect.value
+      ? computeMarqueeSelection(activeCanvas.value, marqueeRect.value)
+      : { nodeIds: [], zoneIds: [] }
+    marqueeRect.value = null
+    const total = finalSel.nodeIds.length + finalSel.zoneIds.length
+    if (total >= 2) {
+      selection.value = null
+      multiSelection.value = finalSel
+    } else if (finalSel.nodeIds.length === 1) {
+      clearMultiSelection()
+      selection.value = { kind: 'node', id: finalSel.nodeIds[0] }
+      revealInspectorUnlessAI()
+    } else if (finalSel.zoneIds.length === 1) {
+      clearMultiSelection()
+      selection.value = { kind: 'zone', id: finalSel.zoneIds[0] }
+      revealInspectorUnlessAI()
+    } else {
+      clearMultiSelection()
+      selection.value = null
+    }
+  } else if (state.kind === 'pan' && !state.moved && isCompactLayout.value) {
     inspectorOpen.value = false
     aiPanelOpen.value = false
     paletteCollapsed.value = true
-  } else if ((state.kind === 'drag-node' || state.kind === 'drag-zone' || state.kind === 'resize-zone') && state.moved) {
+  } else if ((state.kind === 'drag-node' || state.kind === 'drag-zone' || state.kind === 'drag-group' || state.kind === 'resize-zone') && state.moved) {
     pushHistory(true)
   } else if ((state.kind === 'drag-node' || state.kind === 'drag-zone') && !state.moved) {
     revealInspectorUnlessAI()
@@ -2282,6 +2603,42 @@ function deleteSelected() {
   pushHistory(true)
 }
 
+function deleteMultiSelection() {
+  if (!activeCanvas.value || !hasGroupSelection.value) return
+  const nodeSet = new Set(multiSelection.value.nodeIds)
+  const zoneSet = new Set(multiSelection.value.zoneIds)
+  activeCanvas.value.nodes = activeCanvas.value.nodes.filter(n => !nodeSet.has(n.id))
+  activeCanvas.value.edges = activeCanvas.value.edges.filter(e => !nodeSet.has(e.source) && !nodeSet.has(e.target))
+  activeCanvas.value.zones = activeCanvas.value.zones.filter(z => !zoneSet.has(z.id))
+  clearMultiSelection()
+  selection.value = null
+  pushHistory(true)
+}
+
+function wrapMultiSelectionInZone() {
+  if (!activeCanvas.value || !multiSelection.value.nodeIds.length) return
+  const bounds = computeSelectionBounds(activeCanvas.value, multiSelection.value.nodeIds, [])
+  if (!bounds) return
+  const padX = 36
+  const padTop = 54
+  const padBottom = 34
+  const zone = {
+    id: createTopologyId('zone'),
+    title: '新区域分组',
+    x: snapValue(bounds.x - padX, snapToGrid.value),
+    y: snapValue(bounds.y - padTop, snapToGrid.value),
+    width: Math.max(180, snapValue(bounds.width + padX * 2, snapToGrid.value)),
+    height: Math.max(120, snapValue(bounds.height + padTop + padBottom, snapToGrid.value)),
+    color: 'brand'
+  }
+  activeCanvas.value.zones.push(zone)
+  clearMultiSelection()
+  selection.value = { kind: 'zone', id: zone.id }
+  revealInspectorUnlessAI()
+  pushHistory(true)
+  toast.success('已创建区域分组框包裹选中设备，拖动区域框即可整体移动')
+}
+
 // ==================== Multi-Canvas Management ====================
 
 function openNewCanvasModal() {
@@ -2443,9 +2800,24 @@ function onKeydown(event) {
     redo()
     return
   }
+  if (mod && !event.shiftKey && !event.altKey && (key === 'a' || event.code === 'KeyA')) {
+    if (!editMode.value || !activeCanvas.value) return
+    event.preventDefault()
+    const nodeIds = activeCanvas.value.nodes.map(n => n.id)
+    const zoneIds = activeCanvas.value.zones.map(z => z.id)
+    if (nodeIds.length + zoneIds.length >= 2) {
+      selection.value = null
+      multiSelection.value = { nodeIds, zoneIds }
+    }
+    return
+  }
   if (event.key === 'Escape') {
-    if (interaction.value?.kind === 'connect') {
+    if (interaction.value?.kind === 'connect' || interaction.value?.kind === 'marquee') {
       onWindowPointerUp()
+    } else if (hasGroupSelection.value) {
+      clearMultiSelection()
+    } else if (boxSelectMode.value) {
+      boxSelectMode.value = false
     } else if (pinnedPort.value) {
       pinnedPort.value = null
     } else {
@@ -2453,7 +2825,39 @@ function onKeydown(event) {
     }
     return
   }
-  if (!editMode.value || !selection.value) return
+  if (!editMode.value) return
+
+  if (hasGroupSelection.value) {
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault()
+      deleteMultiSelection()
+      return
+    }
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault()
+      const step = event.shiftKey ? 20 : 4
+      const dx = event.key === 'ArrowLeft' ? -step : (event.key === 'ArrowRight' ? step : 0)
+      const dy = event.key === 'ArrowUp' ? -step : (event.key === 'ArrowDown' ? step : 0)
+      const nodeSet = new Set(multiSelection.value.nodeIds)
+      const zoneSet = new Set(multiSelection.value.zoneIds)
+      for (const n of activeCanvas.value?.nodes || []) {
+        if (nodeSet.has(n.id)) {
+          n.x += dx
+          n.y += dy
+        }
+      }
+      for (const z of activeCanvas.value?.zones || []) {
+        if (zoneSet.has(z.id)) {
+          z.x += dx
+          z.y += dy
+        }
+      }
+      pushHistory(true)
+      return
+    }
+  }
+
+  if (!selection.value) return
 
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault()
@@ -2894,8 +3298,66 @@ onBeforeUnmount(() => {
   cursor: grabbing;
 }
 
-.topo-stage.is-connecting {
+.topo-stage.is-connecting,
+.topo-stage.is-box-selecting {
   cursor: crosshair;
+}
+
+/* ==================== Marquee & Group Bounding Frame ==================== */
+.topo-marquee {
+  position: absolute;
+  border: 1.5px solid var(--brand);
+  background: rgba(99, 102, 241, 0.14);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.28);
+  pointer-events: none;
+  z-index: 25;
+}
+
+.topo-group-frame {
+  position: absolute;
+  border: 1.5px dashed var(--brand-light);
+  border-radius: 14px;
+  background: rgba(99, 102, 241, 0.05);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.14);
+  pointer-events: none;
+  z-index: 15;
+}
+
+.topo-group-handle {
+  position: absolute;
+  top: -28px;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.52);
+  background: var(--popover-bg);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  pointer-events: auto;
+  cursor: grab;
+  transition: var(--transition-smooth);
+}
+
+.topo-group-handle:hover {
+  border-color: var(--brand);
+  color: var(--brand-light);
+}
+
+.topo-group-handle:active {
+  cursor: grabbing;
+}
+
+.topo-trace-action.is-danger:hover {
+  border-color: rgba(244, 63, 94, 0.55);
+  background: rgba(244, 63, 94, 0.14);
+  color: var(--bad);
 }
 
 .topo-world {
