@@ -345,7 +345,9 @@ export function computePointsEdgePath(start, sourcePort, end, targetPort, style 
     return {
       d: `M ${start.x} ${start.y} L ${end.x} ${end.y}`,
       labelX: (start.x + end.x) / 2,
-      labelY: (start.y + end.y) / 2
+      labelY: (start.y + end.y) / 2,
+      start,
+      end
     }
   }
 
@@ -360,7 +362,9 @@ export function computePointsEdgePath(start, sourcePort, end, targetPort, style 
     return {
       d: `M ${start.x} ${start.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`,
       labelX,
-      labelY
+      labelY,
+      start,
+      end
     }
   }
 
@@ -369,7 +373,9 @@ export function computePointsEdgePath(start, sourcePort, end, targetPort, style 
   return {
     d: buildRoundedPolylinePath(pts, 10),
     labelX: mid.x,
-    labelY: mid.y
+    labelY: mid.y,
+    start,
+    end
   }
 }
 

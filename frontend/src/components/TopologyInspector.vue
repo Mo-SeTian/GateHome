@@ -143,6 +143,7 @@
                 :class="{ highlighted: isPortEdgeHighlighted(port.id) }"
                 @mouseenter="onPortRowEnter(port.id)"
                 @mouseleave="emit('hover-edge', null)"
+                @click="portMappingMap.get(port.id) && emit('trace-port', { nodeId: selectedNode.id, portId: port.id, keepInspector: true })"
               >
                 <div class="topo-port-card-top">
                   <span
@@ -317,9 +318,10 @@
                   highlighted: isPortEdgeHighlighted(port.id)
                 }"
                 :disabled="!portMappingMap.get(port.id)"
+                title="点击在画布上显示该网口的连线路径"
                 @mouseenter="onPortRowEnter(port.id)"
                 @mouseleave="emit('hover-edge', null)"
-                @click="portMappingMap.get(port.id) && emit('focus-node', portMappingMap.get(port.id).peerNode.id)"
+                @click="portMappingMap.get(port.id) && emit('trace-port', { nodeId: selectedNode.id, portId: port.id, keepInspector: true })"
               >
                 <div class="topo-port-view-top">
                   <span class="topo-port-view-name mono">
@@ -798,7 +800,8 @@ const emit = defineEmits([
   'reset-default-ports',
   'update-port',
   'connect-port',
-  'hover-edge'
+  'hover-edge',
+  'trace-port'
 ])
 
 const toast = useToast()
