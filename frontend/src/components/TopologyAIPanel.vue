@@ -11,13 +11,25 @@
       <div class="topo-ai-head-actions">
         <button
           type="button"
-          class="topo-icon-btn"
-          title="清空当前画布对话"
-          aria-label="清空当前画布对话"
-          :disabled="sending || !currentMessages.length"
-          @click="clearChat"
+          class="topo-icon-btn topo-history-toggle"
+          :class="{ active: showHistory }"
+          title="AI 聊天记录"
+          aria-label="聊天记录"
+          :aria-expanded="showHistory"
+          @click="toggleHistory"
         >
-          <RotateCcw :size="15" />
+          <History :size="15" />
+          <span v-if="historyEntries.length" class="topo-history-badge mono">{{ historyEntries.length }}</span>
+        </button>
+        <button
+          type="button"
+          class="topo-icon-btn"
+          title="新建对话"
+          aria-label="新建对话"
+          :disabled="sending || (!currentMessages.length && !draft)"
+          @click="startNewConversation"
+        >
+          <SquarePen :size="15" />
         </button>
         <button
           type="button"
@@ -42,6 +54,100 @@
         <span>接入设置</span>
       </RouterLink>
     </div>
+
+    <!-- Collapsible Chat History Drawer -->
+    <section v-if="showHistory" class="topo-ai-history" aria-label="AI 聊天记录">
+      <div class="topo-ai-history-head">
+        <div class="topo-ai-history-title">
+          <strong>聊天记录</strong>
+          <span class="mono">{{ filteredHistory.length }}</span>
+        </div>
+        <div class="topo-ai-history-controls">
+          <div class="topo-ai-history-tabs" role="tablist" aria-label="记录筛选范围">
+            <button
+              type="button"
+              role="tab"
+              class="topo-ai-history-tab"
+              :class="{ active: historyScope === 'canvas' }"
+              :aria-selected="historyScope === 'canvas'"
+              @click="historyScope = 'canvas'"
+            >
+              当前画布
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="topo-ai-history-tab"
+              :class="{ active: historyScope === 'all' }"
+              :aria-selected="historyScope === 'all'"
+              @click="historyScope = 'all'"
+            >
+              全部
+            </button>
+          </div>
+          <button
+            v-if="historyEntries.length"
+            type="button"
+            class="topo-ai-history-clear"
+            :disabled="sending"
+            @click="clearAllHistory"
+          >
+            清空
+          </button>
+        </div>
+      </div>
+
+      <div v-if="!filteredHistory.length" class="topo-ai-history-empty">
+        <span>{{ historyScope === 'canvas' ? '当前画布暂无保存的聊天记录。' : '还没有保存的 AI 聊天记录。' }}</span>
+        <button
+          v-if="historyScope === 'canvas' && historyEntries.length"
+          type="button"
+          class="topo-ai-history-link"
+          @click="historyScope = 'all'"
+        >
+          查看全部画布（{{ historyEntries.length }}）
+        </button>
+      </div>
+
+      <div v-else class="topo-ai-history-list">
+        <div
+          v-for="row in filteredHistory"
+          :key="row.id"
+          class="topo-ai-history-row"
+          :class="{ active: row.id === currentThread.id }"
+        >
+          <button
+            type="button"
+            class="topo-ai-history-open"
+            :aria-current="row.id === currentThread.id ? 'true' : undefined"
+            :disabled="sending"
+            @click="restoreConversation(row)"
+          >
+            <div class="topo-ai-history-row-top">
+              <span class="topo-ai-history-name">{{ row.title }}</span>
+              <small class="mono">{{ formatHistoryTime(row.updated) }}</small>
+            </div>
+            <div class="topo-ai-history-row-meta">
+              <span>{{ Math.max(1, Math.ceil(row.messages.length / 2)) }} 轮</span>
+              <span v-if="historyScope === 'all' && row.canvasName" class="topo-ai-history-canvas">
+                {{ row.canvasName }}
+              </span>
+              <span v-if="row.model" class="topo-ai-history-model mono">{{ row.model }}</span>
+            </div>
+          </button>
+          <button
+            type="button"
+            class="topo-icon-btn topo-history-del"
+            :disabled="sending"
+            :aria-label="`删除对话 ${row.title}`"
+            title="删除该条记录"
+            @click="deleteConversation(row)"
+          >
+            <Trash2 :size="13" />
+          </button>
+        </div>
+      </div>
+    </section>
 
     <!-- Mode & Context Controls -->
     <div class="topo-ai-controls">
@@ -295,62 +401,30 @@
 
 <script>
 import { reactive, ref } from 'vue'
-import { onAssistantReset, topologyAIStorageKey } from '@/composables/useAssistant'
+import { onAssistantReset } from '@/composables/useAssistant'
+import {
+  clearTopologyAIHistory,
+  readTopologyAIHistory,
+  removeTopologyAIConversation,
+  upsertTopologyAIConversation
+} from '@/api/topologyAiHistory'
 
-function loadStoredThreads() {
-  try {
-    const raw = sessionStorage.getItem(topologyAIStorageKey)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function persistStoredThreads(threads) {
-  try {
-    const out = {}
-    for (const [cid, thread] of Object.entries(threads)) {
-      if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) continue
-      const cleanMsgs = thread.messages
-        .filter(m => !m.streaming && m.content)
-        .slice(-16)
-        .map(m => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          displayContent: m.displayContent || '',
-          selectionTag: m.selectionTag || '',
-          model: m.model || '',
-          hint: m.hint || '',
-          canvas: m.canvas || null,
-          canvasSig: m.canvasSig || '',
-          summary: m.summary || null
-        }))
-      if (cleanMsgs.length) {
-        out[cid] = { binding: thread.binding || '', messages: cleanMsgs }
-      }
-    }
-    const serialized = JSON.stringify(out)
-    if (serialized.length <= 450000) {
-      sessionStorage.setItem(topologyAIStorageKey, serialized)
-    }
-  } catch {
-    // Ignore storage quota or restricted mode errors
-  }
-}
-
-// Persist per-canvas AI threads and preferences across panel toggle, route navigation, and tab refresh
-const sessionThreadsByCanvas = reactive(loadStoredThreads())
+// Persist per-canvas active threads & full browser chat history across panel toggle, route navigation, and restarts
+const sessionThreadsByCanvas = reactive({})
+const sessionHistoryEntries = ref(readTopologyAIHistory())
 const sessionModelChoice = ref(null)
 const sessionEffortChoice = ref(null)
 const sessionMode = ref('auto')
 const sessionIncludeGatewayContext = ref(true)
 
-onAssistantReset(() => {
+onAssistantReset(({ clearStorage } = {}) => {
   for (const key of Object.keys(sessionThreadsByCanvas)) {
     delete sessionThreadsByCanvas[key]
+  }
+  if (clearStorage) {
+    sessionHistoryEntries.value = clearTopologyAIHistory()
+  } else {
+    sessionHistoryEntries.value = []
   }
   sessionModelChoice.value = null
   sessionEffortChoice.value = null
@@ -363,12 +437,14 @@ import MarkdownIt from 'markdown-it'
 import {
   ArrowUp,
   Check,
+  History,
   Loader2,
   Maximize2,
-  RotateCcw,
   Settings2,
   Sparkles,
   Square,
+  SquarePen,
+  Trash2,
   Undo2,
   Wand2,
   X
@@ -416,12 +492,16 @@ const effortChoice = sessionEffortChoice
 const mode = sessionMode
 const includeGatewayContext = sessionIncludeGatewayContext
 const useSelectionContext = ref(true)
+const showHistory = ref(false)
+const historyScope = ref('canvas') // 'canvas' | 'all'
 const draft = ref('')
 const sending = ref(false)
 const errorMsg = ref('')
 
-// Per-canvas chat threads during session: { [canvasId]: { binding: string, messages: [] } }
+// Per-canvas active threads + persistent browser history entries
 const threadsByCanvas = sessionThreadsByCanvas
+const historyEntries = sessionHistoryEntries
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 const timelineRef = ref(null)
 const promptInputRef = ref(null)
@@ -450,12 +530,29 @@ const currentCanvasSig = computed(() => (props.canvas ? canvasSnapshotSignature(
 const currentThread = computed(() => {
   const cid = props.canvas?.id || '_default'
   if (!threadsByCanvas[cid]) {
-    threadsByCanvas[cid] = { binding: '', messages: [] }
+    // Hydrate from most recent saved conversation for this canvas if available
+    const latest = historyEntries.value.find(row => row.canvasId === cid)
+    if (latest) {
+      threadsByCanvas[cid] = {
+        id: latest.id,
+        title: latest.title,
+        binding: latest.binding || '',
+        messages: latest.messages.map(m => ({ ...m, canvas: m.canvas ? cloneCanvasData(m.canvas) : null }))
+      }
+    } else {
+      threadsByCanvas[cid] = { id: '', title: '', binding: '', messages: [] }
+    }
   }
   return threadsByCanvas[cid]
 })
 
 const currentMessages = computed(() => currentThread.value.messages)
+
+const filteredHistory = computed(() => {
+  if (historyScope.value === 'all') return historyEntries.value
+  const cid = props.canvas?.id || ''
+  return historyEntries.value.filter(row => row.canvasId === cid)
+})
 
 const streamingStarted = computed(() => {
   const last = currentMessages.value.at(-1)
@@ -600,12 +697,96 @@ function onModelChange(event) {
   }
 }
 
-function clearChat() {
+function formatHistoryTime(ts) {
+  try {
+    return dateFormat.format(ts)
+  } catch {
+    return ''
+  }
+}
+
+function toggleHistory() {
+  showHistory.value = !showHistory.value
+  if (showHistory.value) {
+    historyEntries.value = readTopologyAIHistory()
+    const cid = props.canvas?.id || ''
+    const hasForCanvas = historyEntries.value.some(row => row.canvasId === cid)
+    historyScope.value = hasForCanvas || !historyEntries.value.length ? 'canvas' : 'all'
+  }
+}
+
+function saveActiveThreadToHistory() {
+  const cid = props.canvas?.id || '_default'
+  const thread = threadsByCanvas[cid]
+  if (!thread || !thread.messages.length) return
+  if (!thread.id) {
+    thread.id = createTopologyId('conv')
+  }
+  const firstUser = thread.messages.find(m => m.role === 'user')
+  if (!thread.title && firstUser) {
+    thread.title = (firstUser.displayContent || firstUser.content || '拓扑编排对话').replace(/\s+/g, ' ').slice(0, 48)
+  }
+  historyEntries.value = upsertTopologyAIConversation(historyEntries.value, {
+    id: thread.id,
+    canvasId: cid,
+    canvasName: props.canvas?.name || '',
+    title: thread.title || '拓扑编排对话',
+    provider: activeProvider.value?.id || '',
+    binding: thread.binding || activeProvider.value?.binding || '',
+    model: activeModel.value || '',
+    updated: Date.now(),
+    messages: thread.messages
+  })
+}
+
+function startNewConversation() {
   if (sending.value) return
-  currentThread.value.messages = []
-  currentThread.value.binding = ''
+  const cid = props.canvas?.id || '_default'
+  threadsByCanvas[cid] = { id: '', title: '', binding: '', messages: [] }
+  draft.value = ''
   errorMsg.value = ''
-  persistStoredThreads(threadsByCanvas)
+  showHistory.value = false
+  nextTick(() => promptInputRef.value?.focus())
+}
+
+function restoreConversation(row) {
+  if (sending.value || !row) return
+  const cid = props.canvas?.id || '_default'
+  threadsByCanvas[cid] = {
+    id: row.id,
+    title: row.title,
+    binding: row.binding || '',
+    messages: row.messages.map(m => ({ ...m, canvas: m.canvas ? cloneCanvasData(m.canvas) : null }))
+  }
+  if (row.provider && row.model) {
+    const matchedProvider = providers.value.find(p => p.id === row.provider)
+    if (matchedProvider && matchedProvider.models?.includes(row.model)) {
+      modelChoice.value = { provider: row.provider, model: row.model }
+    }
+  }
+  errorMsg.value = ''
+  showHistory.value = false
+  nextTick(scrollToBottom)
+}
+
+function deleteConversation(row) {
+  if (sending.value || !row) return
+  historyEntries.value = removeTopologyAIConversation(historyEntries.value, row.id)
+  for (const [cid, thread] of Object.entries(threadsByCanvas)) {
+    if (thread?.id === row.id) {
+      threadsByCanvas[cid] = { id: '', title: '', binding: '', messages: [] }
+    }
+  }
+}
+
+function clearAllHistory() {
+  if (sending.value || !historyEntries.value.length) return
+  if (!window.confirm('确定清空全部拓扑 AI 聊天记录吗？')) return
+  historyEntries.value = clearTopologyAIHistory()
+  for (const cid of Object.keys(threadsByCanvas)) {
+    threadsByCanvas[cid] = { id: '', title: '', binding: '', messages: [] }
+  }
+  errorMsg.value = ''
 }
 
 function stopGeneration() {
@@ -638,6 +819,10 @@ async function submitPrompt(customText = null, overrideMode = null) {
   }
 
   const thread = currentThread.value
+  if (!thread.id) {
+    thread.id = createTopologyId('conv')
+    thread.title = rawText.replace(/\s+/g, ' ').slice(0, 48)
+  }
   // Ensure binding matches selected provider; if provider changed, start fresh backend context window
   const bindingChanged = Boolean(thread.binding && thread.binding !== provider.binding)
   thread.binding = provider.binding
@@ -734,7 +919,7 @@ async function submitPrompt(customText = null, overrideMode = null) {
                 fit: wasEmptyBeforeSend || requestedMode === 'create' || Boolean(payload.summary?.added_nodes)
               })
             }
-            persistStoredThreads(threadsByCanvas)
+            saveActiveThreadToHistory()
             nextTick(scrollToBottom)
           }
         }
@@ -746,16 +931,23 @@ async function submitPrompt(customText = null, overrideMode = null) {
       if (!assistantMsg.content.trim()) {
         throw new Error('模型未返回有效内容，请稍后重试')
       }
+      saveActiveThreadToHistory()
     }
   } catch (err) {
     assistantMsg.streaming = false
     const hasPartial = assistantMsg.content.trim().length > 0
-    if (!hasPartial) {
+    if (hasPartial) {
+      saveActiveThreadToHistory()
+    } else {
       const idx = thread.messages.indexOf(assistantMsg)
       if (idx > 0 && thread.messages[idx - 1] === userMsg) {
         thread.messages.splice(idx - 1, 2)
       } else if (idx >= 0) {
         thread.messages.splice(idx, 1)
+      }
+      if (!thread.messages.length) {
+        thread.id = ''
+        thread.title = ''
       }
       if (!draft.value && customText === null) {
         draft.value = rawText
@@ -777,8 +969,10 @@ async function submitPrompt(customText = null, overrideMode = null) {
 }
 
 onMounted(() => {
+  historyEntries.value = readTopologyAIHistory()
   loadModelSettings()
   nextTick(() => {
+    scrollToBottom()
     promptInputRef.value?.focus()
   })
 })
@@ -861,6 +1055,237 @@ onBeforeUnmount(() => {
 .topo-icon-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.topo-history-toggle {
+  position: relative;
+  width: auto;
+  min-width: 28px;
+  padding: 0 6px;
+  gap: 4px;
+}
+
+.topo-history-toggle.active {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(99, 102, 241, 0.4);
+  color: var(--brand-light);
+}
+
+.topo-history-badge {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.18);
+  color: var(--brand-light);
+}
+
+/* Collapsible History Drawer */
+.topo-ai-history {
+  flex: 0 1 auto;
+  max-height: min(38dvh, 290px);
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar-bg);
+}
+
+.topo-ai-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.topo-ai-history-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.topo-ai-history-title span {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--strip-bg);
+  color: var(--muted);
+}
+
+.topo-ai-history-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topo-ai-history-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+}
+
+.topo-ai-history-tab {
+  padding: 2px 7px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.topo-ai-history-tab.active {
+  background: rgba(99, 102, 241, 0.18);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.topo-ai-history-clear {
+  border: none;
+  background: transparent;
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.topo-ai-history-clear:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.topo-ai-history-empty {
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.topo-ai-history-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--brand-light);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.topo-ai-history-link:hover {
+  text-decoration: underline;
+}
+
+.topo-ai-history-list {
+  overflow-y: auto;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.topo-ai-history-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: var(--transition-smooth);
+}
+
+.topo-ai-history-row:hover {
+  background: var(--strip-bg);
+  border-color: var(--line);
+}
+
+.topo-ai-history-row.active {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.34);
+}
+
+.topo-ai-history-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.topo-ai-history-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topo-ai-history-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.topo-ai-history-row-top small {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topo-ai-history-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.topo-ai-history-canvas {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  color: var(--ink-secondary);
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topo-ai-history-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topo-history-del {
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+.topo-history-del:hover:not(:disabled) {
+  color: var(--bad);
+  border-color: rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.1);
 }
 
 /* Provider status strip */

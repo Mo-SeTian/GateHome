@@ -1,7 +1,7 @@
 {
   "name": "gatehome-frontend",
   "private": true,
-  "version": "1.2.1-beta.34",
+  "version": "1.2.1-beta.35",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -19,7 +19,8 @@ const provider = computed(() => providers.value.find(row => row.id === modelChoi
 const model = computed(() => provider.value?.models?.includes(modelChoice.value?.model) ? modelChoice.value.model : provider.value?.model)
 const effort = computed(() => effortChoice.value ?? provider.value?.effort ?? '')
 const historyKey = 'gatehome.assistant.history.v1'
-export const topologyAIStorageKey = 'gatehome.topology.ai.threads.v1'
+export const topologyAIStorageKey = 'gatehome.topology.ai.history.v1'
+const legacyTopologyAISessionKey = 'gatehome.topology.ai.threads.v1'
 const resetListeners = new Set()
 export function onAssistantReset(fn) {
   resetListeners.add(fn)
@@ -291,7 +292,8 @@ function clearConversation() {
 function clearAssistantHistory() {
   try {
     localStorage.removeItem(historyKey)
-    sessionStorage.removeItem(topologyAIStorageKey)
+    localStorage.removeItem(topologyAIStorageKey)
+    sessionStorage.removeItem(legacyTopologyAISessionKey)
   } catch {
     // Ignore storage failures when unavailable.
   }
