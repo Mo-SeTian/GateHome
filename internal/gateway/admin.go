@@ -170,7 +170,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 		defer controller.SetReadDeadline(time.Time{})
 	}
 	limit := int64(128 << 10)
-	if r.URL.Path == "/api/config" || r.URL.Path == "/api/editor/config" || r.URL.Path == "/api/topology" {
+	if r.URL.Path == "/api/config" || r.URL.Path == "/api/editor/config" || r.URL.Path == "/api/topology" || r.URL.Path == "/api/topology/ai" {
 		limit = 1 << 20
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))

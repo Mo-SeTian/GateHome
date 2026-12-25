@@ -132,7 +132,16 @@ func normalizeAnthropicMessages(messages []assistantMessage) ([]assistantMessage
 	return out, nil
 }
 
+const defaultAssistantMaxBytes = 20000
+
 func (e assistantEndpoint) buildCompletionRequest(messages []assistantMessage, stream bool) (string, map[string]any, error) {
+	return e.buildCompletionRequestWithLimit(messages, stream, 8192)
+}
+
+func (e assistantEndpoint) buildCompletionRequestWithLimit(messages []assistantMessage, stream bool, anthropicMaxTokens int) (string, map[string]any, error) {
+	if anthropicMaxTokens <= 0 {
+		anthropicMaxTokens = 8192
+	}
 	payload := map[string]any{"model": e.Model}
 	path := "/chat/completions"
 	switch e.protocol() {
@@ -156,7 +165,7 @@ func (e assistantEndpoint) buildCompletionRequest(messages []assistantMessage, s
 			return "", nil, err
 		}
 		payload["messages"] = normalized
-		payload["max_tokens"] = 8192
+		payload["max_tokens"] = anthropicMaxTokens
 		if stream {
 			payload["stream"] = true
 		}
@@ -175,8 +184,15 @@ func (e assistantEndpoint) buildCompletionRequest(messages []assistantMessage, s
 }
 
 func (e assistantEndpoint) finalizeContent(content string) (string, error) {
+	return e.finalizeContentWithLimit(content, defaultAssistantMaxBytes)
+}
+
+func (e assistantEndpoint) finalizeContentWithLimit(content string, maxBytes int) (string, error) {
+	if maxBytes <= 0 {
+		maxBytes = defaultAssistantMaxBytes
+	}
 	content = strings.TrimSpace(content)
-	if content == "" || len(content) > 20000 {
+	if content == "" || len(content) > maxBytes {
 		return "", errors.New("模型回复为空或过长")
 	}
 	if e.Key != "" {
@@ -186,6 +202,10 @@ func (e assistantEndpoint) finalizeContent(content string) (string, error) {
 }
 
 func (e assistantEndpoint) extractCompletionContent(result assistantCompletionResult) (string, error) {
+	return e.extractCompletionContentWithLimit(result, defaultAssistantMaxBytes)
+}
+
+func (e assistantEndpoint) extractCompletionContentWithLimit(result assistantCompletionResult, maxBytes int) (string, error) {
 	var parts []string
 	switch e.protocol() {
 	case "responses":
@@ -207,11 +227,15 @@ func (e assistantEndpoint) extractCompletionContent(result assistantCompletionRe
 			parts = append(parts, result.Choices[0].Message.Content)
 		}
 	}
-	return e.finalizeContent(strings.Join(parts, "\n"))
+	return e.finalizeContentWithLimit(strings.Join(parts, "\n"), maxBytes)
 }
 
 func (e assistantEndpoint) complete(ctx context.Context, client *http.Client, messages []assistantMessage) (string, error) {
-	path, payload, err := e.buildCompletionRequest(messages, false)
+	return e.completeWithLimit(ctx, client, messages, defaultAssistantMaxBytes, 8192)
+}
+
+func (e assistantEndpoint) completeWithLimit(ctx context.Context, client *http.Client, messages []assistantMessage, maxBytes int, anthropicMaxTokens int) (string, error) {
+	path, payload, err := e.buildCompletionRequestWithLimit(messages, false, anthropicMaxTokens)
 	if err != nil {
 		return "", err
 	}
@@ -219,7 +243,7 @@ func (e assistantEndpoint) complete(ctx context.Context, client *http.Client, me
 	if err := e.request(ctx, client, http.MethodPost, path, payload, &result); err != nil {
 		return "", err
 	}
-	return e.extractCompletionContent(result)
+	return e.extractCompletionContentWithLimit(result, maxBytes)
 }
 
 func (e assistantEndpoint) parseStreamEvent(data string) (delta string, done bool, finalContent string, err error) {
@@ -321,7 +345,14 @@ func (e assistantEndpoint) parseStreamEvent(data string) (delta string, done boo
 }
 
 func (e assistantEndpoint) completeStream(ctx context.Context, client *http.Client, messages []assistantMessage, onDelta func(string) error) (string, error) {
-	path, payload, err := e.buildCompletionRequest(messages, true)
+	return e.completeStreamWithLimit(ctx, client, messages, defaultAssistantMaxBytes, 8192, onDelta)
+}
+
+func (e assistantEndpoint) completeStreamWithLimit(ctx context.Context, client *http.Client, messages []assistantMessage, maxBytes int, anthropicMaxTokens int, onDelta func(string) error) (string, error) {
+	if maxBytes <= 0 {
+		maxBytes = defaultAssistantMaxBytes
+	}
+	path, payload, err := e.buildCompletionRequestWithLimit(messages, true, anthropicMaxTokens)
 	if err != nil {
 		return "", err
 	}
@@ -343,7 +374,7 @@ func (e assistantEndpoint) completeStream(ctx context.Context, client *http.Clie
 		if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&result) != nil {
 			return "", errors.New("模型接口响应格式无效")
 		}
-		content, err := e.extractCompletionContent(result)
+		content, err := e.extractCompletionContentWithLimit(result, maxBytes)
 		if err != nil {
 			return "", err
 		}
@@ -373,7 +404,7 @@ func (e assistantEndpoint) completeStream(ctx context.Context, client *http.Clie
 			fallbackFinal = final
 		}
 		if delta != "" {
-			if full.Len()+len(delta) > 20000 {
+			if full.Len()+len(delta) > maxBytes {
 				return false, errors.New("模型回复为空或过长")
 			}
 			full.WriteString(delta)
@@ -417,7 +448,7 @@ func (e assistantEndpoint) completeStream(ctx context.Context, client *http.Clie
 	}
 
 	if full.Len() == 0 && fallbackFinal != "" {
-		if len(fallbackFinal) > 20000 {
+		if len(fallbackFinal) > maxBytes {
 			return "", errors.New("模型回复为空或过长")
 		}
 		full.WriteString(fallbackFinal)
@@ -427,5 +458,5 @@ func (e assistantEndpoint) completeStream(ctx context.Context, client *http.Clie
 			}
 		}
 	}
-	return e.finalizeContent(full.String())
+	return e.finalizeContentWithLimit(full.String(), maxBytes)
 }

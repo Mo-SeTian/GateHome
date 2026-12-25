@@ -305,8 +305,16 @@ function computeOrthogonalPoints(start, sourcePort, end, targetPort) {
   } else if (!sHoriz && !tHoriz) {
     const facing = (sv.dy > 0 && p1.y <= p2.y) || (sv.dy < 0 && p1.y >= p2.y)
     if (facing && sv.dy === -tv.dy) {
-      const midY = (p1.y + p2.y) / 2
+      const midY = Math.round((p1.y + (p2.y - p1.y) * 0.6) * 10) / 10
       pts.push({ x: p1.x, y: midY }, { x: p2.x, y: midY })
+    } else if (sv.dy === tv.dy) {
+      // Same vertical direction (e.g. side-by-side bottom interface ports): compact U-bus hugging just outside both cards
+      const compactOffset = 18
+      const busY = sv.dy > 0
+        ? Math.max(start.y, end.y) + compactOffset
+        : Math.min(start.y, end.y) - compactOffset
+      pts = [start, { x: start.x, y: busY }, { x: end.x, y: busY }, end]
+      return simplifyPoints(pts)
     } else {
       const midX = (start.x + end.x) / 2
       const safeMidX = Math.abs(start.x - end.x) < 40 ? start.x + 120 : midX
@@ -375,7 +383,8 @@ export function computeEdgePath(sourceNode, sourcePort, targetNode, targetPort, 
   let startPort = sourcePort || 'right'
   let start = getPortPosition(sourceNode, startPort)
   if (sourceInterfaceId) {
-    const side = dstCy < srcCy - 24 ? 'top' : 'bottom'
+    // Only exit from top when target card is clearly on a higher layer; side-by-side or lower exits bottom port bar
+    const side = dstCy < srcCy - 56 ? 'top' : 'bottom'
     const ifacePos = getInterfacePortPosition(sourceNode, sourceInterfaceId, side)
     if (ifacePos) {
       start = ifacePos
@@ -386,7 +395,8 @@ export function computeEdgePath(sourceNode, sourcePort, targetNode, targetPort, 
   let endPort = targetPort || 'left'
   let end = getPortPosition(targetNode, endPort)
   if (targetInterfaceId) {
-    const side = srcCy <= dstCy + 24 ? 'top' : 'bottom'
+    // Only enter from top when source card is clearly on a higher layer; side-by-side or lower enters bottom port bar directly
+    const side = srcCy < dstCy - 56 ? 'top' : 'bottom'
     const ifacePos = getInterfacePortPosition(targetNode, targetInterfaceId, side)
     if (ifacePos) {
       end = ifacePos
@@ -565,6 +575,118 @@ export function duplicateCanvas(source) {
 
 export function cloneCanvasData(canvas) {
   return JSON.parse(JSON.stringify(canvas))
+}
+
+export function captureCanvasSnapshot(canvas) {
+  return cloneCanvasData({
+    id: canvas?.id || '',
+    name: canvas?.name || '',
+    description: canvas?.description || '',
+    zones: Array.isArray(canvas?.zones) ? canvas.zones : [],
+    nodes: Array.isArray(canvas?.nodes) ? canvas.nodes : [],
+    edges: Array.isArray(canvas?.edges) ? canvas.edges : []
+  })
+}
+
+export function canvasSnapshotSignature(canvas) {
+  return JSON.stringify(captureCanvasSnapshot(canvas))
+}
+
+export function documentCanvasesSignature(canvases) {
+  if (!Array.isArray(canvases)) return '[]'
+  return JSON.stringify(canvases.map(c => captureCanvasSnapshot(c)))
+}
+
+export function createCanvasHistory(canvas, maxSteps = 60) {
+  const snap = captureCanvasSnapshot(canvas)
+  const sig = JSON.stringify(snap)
+  return {
+    stack: [snap],
+    sigs: [sig],
+    index: 0,
+    maxSteps
+  }
+}
+
+export function commitCanvasHistory(history, canvas) {
+  if (!history || !Array.isArray(history.stack) || !history.stack.length) {
+    return createCanvasHistory(canvas)
+  }
+  const snap = captureCanvasSnapshot(canvas)
+  const sig = JSON.stringify(snap)
+  if (history.sigs[history.index] === sig) {
+    return history
+  }
+  const maxSteps = history.maxSteps || 60
+  const stack = history.stack.slice(0, history.index + 1)
+  const sigs = history.sigs.slice(0, history.index + 1)
+  stack.push(snap)
+  sigs.push(sig)
+  while (stack.length > maxSteps) {
+    stack.shift()
+    sigs.shift()
+  }
+  return {
+    stack,
+    sigs,
+    index: stack.length - 1,
+    maxSteps
+  }
+}
+
+export function canUndoCanvasHistory(history, currentCanvas = null) {
+  if (!history || !Array.isArray(history.stack) || !history.stack.length) return false
+  if (history.index > 0) return true
+  if (currentCanvas) {
+    return canvasSnapshotSignature(currentCanvas) !== history.sigs[history.index]
+  }
+  return false
+}
+
+export function canRedoCanvasHistory(history, currentCanvas = null) {
+  if (!history || !Array.isArray(history.stack) || !history.stack.length) return false
+  if (currentCanvas && canvasSnapshotSignature(currentCanvas) !== history.sigs[history.index]) {
+    return false
+  }
+  return history.index < history.stack.length - 1
+}
+
+export function stepCanvasUndo(history, currentCanvas = null) {
+  if (!history || !Array.isArray(history.stack) || !history.stack.length) {
+    return { history, snapshot: null }
+  }
+  let working = history
+  if (currentCanvas) {
+    const liveSig = canvasSnapshotSignature(currentCanvas)
+    if (liveSig !== working.sigs[working.index]) {
+      working = commitCanvasHistory(working, currentCanvas)
+    }
+  }
+  if (working.index <= 0) {
+    return { history: working, snapshot: null }
+  }
+  const nextIndex = working.index - 1
+  return {
+    history: {
+      ...working,
+      index: nextIndex
+    },
+    snapshot: cloneCanvasData(working.stack[nextIndex])
+  }
+}
+
+export function stepCanvasRedo(history, currentCanvas = null) {
+  if (!canRedoCanvasHistory(history, currentCanvas)) {
+    return { history, snapshot: null }
+  }
+  const nextIndex = history.index + 1
+  return {
+    history: {
+      ...history,
+      index: nextIndex
+    },
+    snapshot: cloneCanvasData(history.stack[nextIndex])
+  }
 }
 
 export function exportCanvasToJSON(canvas) {

@@ -1,5 +1,5 @@
 <template>
-  <aside class="topo-inspector" :aria-label="panelTitle">
+  <aside class="topo-inspector" :aria-label="panelTitle" @keydown.enter="onInspectorEnterKey">
     <header class="topo-inspector-head">
       <div class="topo-inspector-title-group">
         <span class="topo-inspector-kicker">{{ panelKicker }}</span>
@@ -669,7 +669,7 @@
               :value="canvas.name"
               placeholder="例如：我家网络 / 朋友家设计方案"
               @input="emit('update-canvas', { name: $event.target.value })"
-              @blur="!$event.target.value.trim() && emit('update-canvas', { name: '未命名网络拓扑' })"
+              @blur="!$event.target.value.trim() && emit('update-canvas', { name: '未命名网络拓扑' }, true)"
               @change="emit('commit-history')"
             />
           </div>
@@ -1004,6 +1004,14 @@ function onNodeTypeChange(nextType) {
     patch.color = meta.defaultColor
   }
   emit('update-node', patch, true)
+}
+
+function onInspectorEnterKey(event) {
+  const tag = event.target?.tagName
+  if (tag === 'INPUT' && !['checkbox', 'radio', 'button'].includes(event.target.type)) {
+    event.preventDefault()
+    event.target.blur()
+  }
 }
 
 async function copyText(text) {

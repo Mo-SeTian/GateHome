@@ -1,10 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  canRedoCanvasHistory,
+  canUndoCanvasHistory,
+  commitCanvasHistory,
   computeEdgePath,
   computeFitViewport,
+  createCanvasHistory,
   createDefaultPorts,
+  createEmptyCanvas,
   createHomeTemplateCanvas,
+  documentCanvasesSignature,
   duplicateCanvas,
   exportCanvasToJSON,
   findInterfaceAtWorldPoint,
@@ -14,7 +20,9 @@ import {
   parseImportedCanvasJSON,
   resizeNodePorts,
   sanitizeCanvasForSave,
-  snapValue
+  snapValue,
+  stepCanvasRedo,
+  stepCanvasUndo
 } from './topology.js'
 
 test('snapValue snaps to grid when enabled and rounds cleanly when disabled', () => {
@@ -151,4 +159,66 @@ test('sanitizeCanvasForSave and parseImportedCanvasJSON clean empty names, unsaf
   const saved = sanitizeCanvasForSave({ id: 'c1', name: '', nodes: [{ id: 'a', type: 'router', name: '' }], edges: [], zones: [] }, 0)
   assert.equal(saved.name, '网络拓扑 1')
   assert.equal(saved.nodes[0].name, '主路由')
+})
+
+test('Word-style canvas history supports multi-step undo, redo, live uncommitted capture, and branch truncation', () => {
+  const canvas = createEmptyCanvas('历史测试画布')
+  const baselineDocSig = documentCanvasesSignature([canvas])
+  let history = createCanvasHistory(canvas, 5)
+
+  assert.equal(canUndoCanvasHistory(history, canvas), false)
+  assert.equal(canRedoCanvasHistory(history, canvas), false)
+
+  // Step 1: Add router node
+  canvas.nodes.push({ id: 'n1', type: 'router', name: '主路由', x: 100, y: 100, ports: [] })
+  history = commitCanvasHistory(history, canvas)
+  assert.equal(canUndoCanvasHistory(history, canvas), true)
+  assert.equal(canRedoCanvasHistory(history, canvas), false)
+  assert.notEqual(documentCanvasesSignature([canvas]), baselineDocSig)
+
+  // Step 2: Add VM node
+  canvas.nodes.push({ id: 'n2', type: 'vm', name: 'OpenWrt VM', x: 100, y: 280, ports: [] })
+  history = commitCanvasHistory(history, canvas)
+  assert.equal(history.stack.length, 3)
+  assert.equal(history.index, 2)
+
+  // Simulate live uncommitted input change (e.g. typing in inspector before blur) then pressing Ctrl+Z
+  canvas.nodes[1].name = 'OpenWrt VM 正在输入'
+  assert.equal(canUndoCanvasHistory(history, canvas), true)
+  let res = stepCanvasUndo(history, canvas)
+  history = res.history
+  Object.assign(canvas, res.snapshot)
+  // First undo reverts the uncommitted typing back to committed Step 2 ('OpenWrt VM')
+  assert.equal(canvas.nodes.length, 2)
+  assert.equal(canvas.nodes[1].name, 'OpenWrt VM')
+  assert.equal(canRedoCanvasHistory(history, canvas), true)
+
+  // Redo restores the uncommitted typing ('OpenWrt VM 正在输入')!
+  res = stepCanvasRedo(history, canvas)
+  history = res.history
+  Object.assign(canvas, res.snapshot)
+  assert.equal(canvas.nodes[1].name, 'OpenWrt VM 正在输入')
+
+  // Undo 3 times all the way back to initial empty baseline
+  for (let i = 0; i < 3; i++) {
+    res = stepCanvasUndo(history, canvas)
+    history = res.history
+    Object.assign(canvas, res.snapshot)
+  }
+  assert.equal(canvas.nodes.length, 0)
+  assert.equal(canUndoCanvasHistory(history, canvas), false)
+  assert.equal(canRedoCanvasHistory(history, canvas), true)
+  // Signature matches initial saved baseline again (not dirty!)
+  assert.equal(documentCanvasesSignature([canvas]), baselineDocSig)
+
+  // Step forward once, then make a new edit -> forward branch is truncated cleanly
+  res = stepCanvasRedo(history, canvas)
+  history = res.history
+  Object.assign(canvas, res.snapshot)
+  assert.equal(canvas.nodes.length, 1)
+
+  canvas.nodes.push({ id: 'n_branch', type: 'nas', name: '新分支 NAS', x: 380, y: 100, ports: [] })
+  history = commitCanvasHistory(history, canvas)
+  assert.equal(canRedoCanvasHistory(history, canvas), false)
+  assert.equal(history.stack.length, 3)
 })

@@ -22,6 +22,10 @@ export const adminApi = {
   saveConfig: (body) => request('/api/config', { method: 'PUT', body }),
   topology: (signal) => request('/api/topology', { signal }),
   saveTopology: (body) => request('/api/topology', { method: 'PUT', body }),
+  assistantSettings: (signal) => request('/api/assistant/settings', { signal }),
+  topologyAIStream: (body, { onEvent, signal } = {}) => requestStream('/api/topology/ai', {
+    method: 'POST', body, onEvent, signal
+  }),
   configSnapshots: (signal) => request('/api/config/snapshots', { signal }),
   configSnapshotDiff: (id, signal) => request(`/api/config/snapshots/${encodeURIComponent(id)}/diff`, { signal }),
   rollbackConfigSnapshot: (id) => request(`/api/config/snapshots/${encodeURIComponent(id)}/rollback`, { method: 'POST', body: {} }),

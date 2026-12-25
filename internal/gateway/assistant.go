@@ -62,7 +62,7 @@ type assistantChange struct {
 
 var assistantPages = map[string]string{
 	"/overview": "系统概览", "/routes": "反向代理", "/forwards": "端口转发", "/remote-home": "远程回家",
-	"/icons": "图标库", "/sunpanel": "浏览器首页", "/ddns": "动态域名",
+	"/topology": "网络拓扑", "/icons": "图标库", "/sunpanel": "浏览器首页", "/ddns": "动态域名",
 	"/certificates": "SSL 证书", "/subscriptions": "订阅管理", "/access": "防火墙管理",
 	"/runtime": "运行状态", "/notifications": "通知中心", "/firewall-logs": "防火墙拦截记录",
 	"/logs": "日志", "/ip-blocks": "IP 拦截名单", "/statistics": "统计", "/traffic": "流量统计",

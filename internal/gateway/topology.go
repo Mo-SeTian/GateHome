@@ -548,6 +548,7 @@ func (a *Admin) writeTopology(doc TopologyDocument) (TopologyDocument, error) {
 func (a *Admin) topologyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/topology", a.requireAuth(a.getTopology))
 	mux.HandleFunc("PUT /api/topology", a.requireAuth(a.putTopology))
+	mux.HandleFunc("POST /api/topology/ai", a.requireAuth(a.topologyAIChat))
 }
 
 func (a *Admin) getTopology(w http.ResponseWriter, r *http.Request) {

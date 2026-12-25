@@ -19,6 +19,12 @@ const provider = computed(() => providers.value.find(row => row.id === modelChoi
 const model = computed(() => provider.value?.models?.includes(modelChoice.value?.model) ? modelChoice.value.model : provider.value?.model)
 const effort = computed(() => effortChoice.value ?? provider.value?.effort ?? '')
 const historyKey = 'gatehome.assistant.history.v1'
+export const topologyAIStorageKey = 'gatehome.topology.ai.threads.v1'
+const resetListeners = new Set()
+export function onAssistantReset(fn) {
+  resetListeners.add(fn)
+  return () => resetListeners.delete(fn)
+}
 let historyLoaded = false
 let session = new AbortController()
 let turnController = null
@@ -285,6 +291,7 @@ function clearConversation() {
 function clearAssistantHistory() {
   try {
     localStorage.removeItem(historyKey)
+    sessionStorage.removeItem(topologyAIStorageKey)
   } catch {
     // Ignore storage failures when unavailable.
   }
@@ -296,6 +303,9 @@ function resetAssistant({ clearStorage = false } = {}) {
   session = new AbortController()
   clearConversation()
   if (clearStorage) clearAssistantHistory()
+  for (const fn of resetListeners) {
+    try { fn({ clearStorage }) } catch {}
+  }
   panelOpen.value = false
   settings.value = null
   conversations.value = []

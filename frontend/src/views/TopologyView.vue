@@ -37,6 +37,44 @@
           未保存
         </span>
 
+        <div class="topo-history-group" role="group" aria-label="步骤回退与前进">
+          <button
+            type="button"
+            class="topo-history-btn"
+            title="回退一步 (Ctrl/Cmd+Z)"
+            aria-label="回退一步"
+            :disabled="!canUndo"
+            @click="undo"
+          >
+            <Undo2 :size="14" />
+            <span class="topo-history-lbl">回退</span>
+          </button>
+          <span class="topo-history-divider" aria-hidden="true" />
+          <button
+            type="button"
+            class="topo-history-btn"
+            title="前进一步 (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
+            aria-label="前进一步"
+            :disabled="!canRedo"
+            @click="redo"
+          >
+            <Redo2 :size="14" />
+            <span class="topo-history-lbl">前进</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-sm topo-ai-trigger"
+          :class="{ active: aiPanelOpen }"
+          :aria-pressed="aiPanelOpen"
+          title="使用 AI 创建、补充或编辑网络拓扑"
+          @click="toggleAIPanel"
+        >
+          <Wand2 :size="14" />
+          <span>AI 增强</span>
+        </button>
+
         <button
           type="button"
           class="btn btn-sm"
@@ -61,9 +99,10 @@
         <button
           type="button"
           class="btn btn-secondary btn-sm btn-icon"
+          :class="{ active: inspectorOpen }"
           :title="inspectorOpen ? '收起属性面板' : '展开属性面板'"
           :aria-pressed="inspectorOpen"
-          @click="inspectorOpen = !inspectorOpen"
+          @click="toggleInspector"
         >
           <SlidersHorizontal :size="15" />
         </button>
@@ -157,9 +196,13 @@
               <Share2 :size="26" />
             </div>
             <h3>{{ activeCanvas.name }}</h3>
-            <p>这张拓扑画布还是空的。你可以载入家庭网络示范模板快速起步，或者直接进入编辑模式自由拖放设备与连线。</p>
+            <p>这张拓扑画布还是空的。你可以用 AI 一键生成网络拓扑、载入家庭示范模板快速起步，或者进入编辑模式自由拖放设备。</p>
             <div class="topo-empty-actions">
-              <button type="button" class="btn btn-primary" @click="applyHomeTemplateToCurrent">
+              <button type="button" class="btn btn-primary" @click="openAIPanel">
+                <Wand2 :size="15" />
+                <span>AI 智能生成拓扑</span>
+              </button>
+              <button type="button" class="btn btn-secondary" @click="applyHomeTemplateToCurrent">
                 <Sparkles :size="15" />
                 <span>载入家庭示范模板</span>
               </button>
@@ -382,14 +425,16 @@
 
         <!-- Floating Bottom Controls Bar -->
         <div class="topo-floating-bar" @pointerdown.stop>
-          <template v-if="editMode">
-            <button type="button" class="topo-bar-btn" title="撤销 (Ctrl/Cmd+Z)" :disabled="!canUndo" @click="undo">
+          <template v-if="editMode || canUndo || canRedo">
+            <button type="button" class="topo-bar-btn" title="回退一步 (Ctrl/Cmd+Z)" :disabled="!canUndo" @click="undo">
               <Undo2 :size="15" />
             </button>
-            <button type="button" class="topo-bar-btn" title="重做 (Ctrl/Cmd+Shift+Z)" :disabled="!canRedo" @click="redo">
+            <button type="button" class="topo-bar-btn" title="前进一步 (Ctrl/Cmd+Shift+Z / Ctrl+Y)" :disabled="!canRedo" @click="redo">
               <Redo2 :size="15" />
             </button>
             <span class="topo-bar-sep" />
+          </template>
+          <template v-if="editMode">
             <button
               type="button"
               class="topo-bar-btn"
@@ -436,9 +481,23 @@
 
         <!-- Subtle Contextual Hint Pill in Edit Mode -->
         <div v-else-if="editMode && activeCanvas?.nodes.length" class="topo-edit-hint">
-          <span>双击改名 · 拖网口槽或边缘圆点连线 · 滚轮缩放 · Ctrl+S 保存</span>
+          <span>双击改名 · 拖网口槽连线 · Ctrl+Z 回退 / Ctrl+Shift+Z 前进 · Ctrl+S 保存</span>
         </div>
       </section>
+
+      <!-- Right AI Topology Enhancement Drawer -->
+      <TopologyAIPanel
+        v-if="aiPanelOpen && activeCanvas"
+        :canvas="activeCanvas"
+        :selection="selection"
+        :can-undo="canUndo"
+        :can-redo="canRedo"
+        @close="aiPanelOpen = false"
+        @apply-canvas="onApplyAICanvas"
+        @undo="undo"
+        @redo="redo"
+        @fit-screen="fitToScreen"
+      />
 
       <!-- Right Inspector / Details Drawer -->
       <TopologyInspector
@@ -583,6 +642,7 @@ import {
   SquareDashed,
   Undo2,
   Upload,
+  Wand2,
   Wifi,
   X,
   ZoomIn,
@@ -594,14 +654,19 @@ import {
   GRID_SIZE,
   TOPOLOGY_NODE_TYPE_MAP,
   TOPOLOGY_NODE_TYPES,
+  canRedoCanvasHistory,
+  canUndoCanvasHistory,
   cloneCanvasData,
+  commitCanvasHistory,
   computeEdgePath,
   computeFitViewport,
   computePointsEdgePath,
+  createCanvasHistory,
   createDefaultPorts,
   createEmptyCanvas,
   createHomeTemplateCanvas,
   createTopologyId,
+  documentCanvasesSignature,
   duplicateCanvas,
   exportCanvasToJSON,
   findInterfaceAtWorldPoint,
@@ -614,9 +679,12 @@ import {
   parseImportedCanvasJSON,
   resizeNodePorts,
   sanitizeCanvasForSave,
-  snapValue
+  snapValue,
+  stepCanvasRedo,
+  stepCanvasUndo
 } from '@/api/topology'
 import IconPickerModal from '@/components/IconPickerModal.vue'
+import TopologyAIPanel from '@/components/TopologyAIPanel.vue'
 import TopologyInspector from '@/components/TopologyInspector.vue'
 import { useToast } from '@/composables/useToast'
 
@@ -659,7 +727,11 @@ const onCompactChange = e => {
   isCompactLayout.value = e.matches
   if (e.matches) {
     paletteCollapsed.value = true
-    inspectorOpen.value = false
+    if (aiPanelOpen.value) {
+      inspectorOpen.value = false
+    } else {
+      inspectorOpen.value = false
+    }
   }
 }
 
@@ -671,6 +743,7 @@ const showGrid = ref(true)
 const snapToGrid = ref(true)
 const paletteCollapsed = ref(Boolean(compactMedia?.matches))
 const inspectorOpen = ref(!compactMedia?.matches)
+const aiPanelOpen = ref(false)
 const iconPickerOpen = ref(false)
 
 const canvases = ref([])
@@ -690,10 +763,10 @@ const newCanvasForm = ref({
   template: 'empty'
 })
 
-// History stacks per session (snapshots of active canvas)
-const undoStack = ref([])
-const redoStack = ref([])
-const MAX_HISTORY = 50
+// Per-canvas history stacks during session + saved document signature
+const historyByCanvas = ref({})
+const savedDocSig = ref('')
+const MAX_HISTORY = 60
 
 // Pointer interaction state
 const interaction = ref(null)
@@ -713,8 +786,13 @@ const selectedNodeForPicker = computed(() => {
   return activeCanvas.value.nodes.find(n => n.id === selection.value.id) || null
 })
 
-const canUndo = computed(() => undoStack.value.length > 1)
-const canRedo = computed(() => redoStack.value.length > 0)
+const activeHistory = computed(() => {
+  const cid = activeCanvas.value?.id
+  return cid ? historyByCanvas.value[cid] || null : null
+})
+
+const canUndo = computed(() => canUndoCanvasHistory(activeHistory.value, activeCanvas.value))
+const canRedo = computed(() => canRedoCanvasHistory(activeHistory.value, activeCanvas.value))
 
 const stageGridStyle = computed(() => {
   const step = GRID_SIZE * viewport.value.zoom
@@ -753,6 +831,7 @@ const renderedEdges = computed(() => {
   if (!activeCanvas.value) return []
   const nodeMap = new Map(activeCanvas.value.nodes.map(n => [n.id, n]))
   const list = []
+  const placedLabels = []
   for (const edge of activeCanvas.value.edges) {
     const src = nodeMap.get(edge.source)
     const dst = nodeMap.get(edge.target)
@@ -766,11 +845,21 @@ const renderedEdges = computed(() => {
       edge.source_interface_id || '',
       edge.target_interface_id || ''
     )
+    let lx = geom.labelX
+    let ly = geom.labelY
+    if (edge.label) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const hit = placedLabels.find(p => Math.abs(p.x - lx) < 108 && Math.abs(p.y - ly) < 24)
+        if (!hit) break
+        ly += ly >= hit.y ? 25 : -25
+      }
+      placedLabels.push({ x: lx, y: ly })
+    }
     list.push({
       edge,
       d: geom.d,
-      labelX: geom.labelX,
-      labelY: geom.labelY,
+      labelX: lx,
+      labelY: ly,
       colorHex: getColorMeta(edge.color).hex
     })
   }
@@ -825,39 +914,52 @@ function zoneStyle(zone) {
   }
 }
 
-function captureCanvasContent(canvas) {
-  return cloneCanvasData({
-    id: canvas.id,
-    name: canvas.name,
-    description: canvas.description || '',
-    zones: canvas.zones || [],
-    nodes: canvas.nodes || [],
-    edges: canvas.edges || []
-  })
+function syncDirtyState() {
+  dirty.value = documentCanvasesSignature(canvases.value) !== savedDocSig.value
+}
+
+function initAllCanvasHistories() {
+  const nextMap = {}
+  for (const c of canvases.value) {
+    nextMap[c.id] = createCanvasHistory(c, MAX_HISTORY)
+  }
+  historyByCanvas.value = nextMap
+}
+
+function ensureHistoryForCanvas(canvas) {
+  if (!canvas?.id) return
+  if (!historyByCanvas.value[canvas.id]) {
+    historyByCanvas.value = {
+      ...historyByCanvas.value,
+      [canvas.id]: createCanvasHistory(canvas, MAX_HISTORY)
+    }
+  }
 }
 
 function resetHistoryForActiveCanvas() {
-  if (!activeCanvas.value) {
-    undoStack.value = []
-    redoStack.value = []
-    return
+  if (!activeCanvas.value) return
+  historyByCanvas.value = {
+    ...historyByCanvas.value,
+    [activeCanvas.value.id]: createCanvasHistory(activeCanvas.value, MAX_HISTORY)
   }
-  undoStack.value = [captureCanvasContent(activeCanvas.value)]
-  redoStack.value = []
 }
 
-function pushHistory(markDirty = true) {
+function pushHistory(checkDirty = true) {
   if (!activeCanvas.value) return
-  if (markDirty) dirty.value = true
-  const snap = captureCanvasContent(activeCanvas.value)
-  const last = undoStack.value[undoStack.value.length - 1]
-  if (last && JSON.stringify(last) === JSON.stringify(snap)) return
-  undoStack.value.push(snap)
-  if (undoStack.value.length > MAX_HISTORY) undoStack.value.shift()
-  redoStack.value = []
+  const cid = activeCanvas.value.id
+  const currentHist = historyByCanvas.value[cid] || createCanvasHistory(activeCanvas.value, MAX_HISTORY)
+  const updatedHist = commitCanvasHistory(currentHist, activeCanvas.value)
+  if (updatedHist !== currentHist || !historyByCanvas.value[cid]) {
+    historyByCanvas.value = {
+      ...historyByCanvas.value,
+      [cid]: updatedHist
+    }
+  }
+  if (checkDirty) syncDirtyState()
 }
 
 function applyCanvasSnapshot(snapshot) {
+  if (!snapshot) return
   const idx = canvases.value.findIndex(c => c.id === activeCanvasId.value)
   if (idx === -1) return
   const currentViewport = { ...(canvases.value[idx].viewport || { x: 0, y: 0, zoom: 1 }) }
@@ -871,7 +973,7 @@ function applyCanvasSnapshot(snapshot) {
     edges: restored.edges,
     viewport: currentViewport
   }
-  dirty.value = true
+  syncDirtyState()
   if (selection.value) {
     const c = canvases.value[idx]
     const exists =
@@ -883,17 +985,34 @@ function applyCanvasSnapshot(snapshot) {
 }
 
 function undo() {
-  if (!canUndo.value) return
-  const current = undoStack.value.pop()
-  redoStack.value.push(current)
-  applyCanvasSnapshot(undoStack.value[undoStack.value.length - 1])
+  if (!activeCanvas.value || !canUndo.value) return
+  cancelInlineRename()
+  const cid = activeCanvas.value.id
+  const currentHist = historyByCanvas.value[cid] || createCanvasHistory(activeCanvas.value, MAX_HISTORY)
+  const { history: nextHist, snapshot } = stepCanvasUndo(currentHist, activeCanvas.value)
+  historyByCanvas.value = {
+    ...historyByCanvas.value,
+    [cid]: nextHist
+  }
+  if (snapshot) {
+    applyCanvasSnapshot(snapshot)
+  }
 }
 
 function redo() {
-  if (!canRedo.value) return
-  const next = redoStack.value.pop()
-  undoStack.value.push(cloneCanvasData(next))
-  applyCanvasSnapshot(next)
+  if (!activeCanvas.value || !canRedo.value) return
+  cancelInlineRename()
+  const cid = activeCanvas.value.id
+  const currentHist = historyByCanvas.value[cid]
+  if (!currentHist) return
+  const { history: nextHist, snapshot } = stepCanvasRedo(currentHist, activeCanvas.value)
+  historyByCanvas.value = {
+    ...historyByCanvas.value,
+    [cid]: nextHist
+  }
+  if (snapshot) {
+    applyCanvasSnapshot(snapshot)
+  }
 }
 
 function screenToWorld(clientX, clientY) {
@@ -923,9 +1042,10 @@ async function loadDocument() {
       : [createEmptyCanvas('家庭网络拓扑', '记录家庭网络结构与设备连接关系')]
     canvases.value = list
     activeCanvasId.value = list.some(c => c.id === data?.active_canvas_id) ? data.active_canvas_id : list[0].id
+    savedDocSig.value = documentCanvasesSignature(canvases.value)
     dirty.value = false
     selection.value = null
-    resetHistoryForActiveCanvas()
+    initAllCanvasHistories()
     await nextTick()
     if (activeCanvas.value && (activeCanvas.value.nodes.length || activeCanvas.value.zones.length)) {
       if (activeCanvas.value.viewport.x === 0 && activeCanvas.value.viewport.y === 0) {
@@ -936,7 +1056,8 @@ async function loadDocument() {
     toast.error(err.message || '加载网络拓扑失败')
     canvases.value = [createEmptyCanvas('家庭网络拓扑')]
     activeCanvasId.value = canvases.value[0].id
-    resetHistoryForActiveCanvas()
+    savedDocSig.value = documentCanvasesSignature(canvases.value)
+    initAllCanvasHistories()
   } finally {
     loading.value = false
   }
@@ -946,6 +1067,7 @@ async function saveDocument() {
   if (saving.value || !canvases.value.length) return
   saving.value = true
   try {
+    pushHistory(false)
     const cleanedCanvases = canvases.value.map((c, idx) => sanitizeCanvasForSave(c, idx))
     canvases.value = cleanedCanvases
     const payload = {
@@ -958,6 +1080,8 @@ async function saveDocument() {
       canvases.value = saved.canvases
       activeCanvasId.value = saved.active_canvas_id || saved.canvases[0].id
     }
+    pushHistory(false)
+    savedDocSig.value = documentCanvasesSignature(canvases.value)
     dirty.value = false
     toast.success('网络拓扑已保存')
   } catch (err) {
@@ -970,9 +1094,74 @@ async function saveDocument() {
 function switchCanvas(id) {
   if (id === activeCanvasId.value) return
   cancelInlineRename()
+  pushHistory(false)
   activeCanvasId.value = id
   selection.value = null
-  resetHistoryForActiveCanvas()
+  if (activeCanvas.value) {
+    ensureHistoryForCanvas(activeCanvas.value)
+  }
+}
+
+function openAIPanel() {
+  aiPanelOpen.value = true
+  inspectorOpen.value = false
+  if (isCompactLayout.value) {
+    paletteCollapsed.value = true
+  }
+}
+
+function toggleAIPanel() {
+  if (aiPanelOpen.value) {
+    aiPanelOpen.value = false
+  } else {
+    openAIPanel()
+  }
+}
+
+function toggleInspector() {
+  if (inspectorOpen.value) {
+    inspectorOpen.value = false
+  } else {
+    inspectorOpen.value = true
+    aiPanelOpen.value = false
+    if (isCompactLayout.value) {
+      paletteCollapsed.value = true
+    }
+  }
+}
+
+function onApplyAICanvas({ canvas, fit }) {
+  if (!activeCanvas.value || !canvas) return
+  // Commit any uncommitted edits before applying AI snapshot so Ctrl+Z returns cleanly to pre-AI state
+  pushHistory(false)
+  const idx = canvases.value.findIndex(c => c.id === activeCanvasId.value)
+  if (idx === -1) return
+  const currentViewport = { ...(canvases.value[idx].viewport || { x: 0, y: 0, zoom: 1 }) }
+  const nextCanvas = cloneCanvasData(canvas)
+  canvases.value[idx] = {
+    ...canvases.value[idx],
+    name: nextCanvas.name || canvases.value[idx].name,
+    description: nextCanvas.description ?? canvases.value[idx].description,
+    zones: Array.isArray(nextCanvas.zones) ? nextCanvas.zones : [],
+    nodes: Array.isArray(nextCanvas.nodes) ? nextCanvas.nodes : [],
+    edges: Array.isArray(nextCanvas.edges) ? nextCanvas.edges : [],
+    viewport: currentViewport
+  }
+  if (selection.value) {
+    const c = canvases.value[idx]
+    const exists =
+      (selection.value.kind === 'node' && c.nodes.some(n => n.id === selection.value.id)) ||
+      (selection.value.kind === 'edge' && c.edges.some(e => e.id === selection.value.id)) ||
+      (selection.value.kind === 'zone' && c.zones.some(z => z.id === selection.value.id))
+    if (!exists) selection.value = null
+  }
+  pushHistory(true)
+  if (fit) {
+    nextTick(() => fitToScreen())
+  }
+  if (!aiPanelOpen.value) {
+    toast.success('已应用 AI 拓扑编排（按 Ctrl+Z 可随时回退）')
+  }
 }
 
 function toggleEditMode() {
@@ -981,7 +1170,7 @@ function toggleEditMode() {
     if (isCompactLayout.value) {
       paletteCollapsed.value = true
       inspectorOpen.value = false
-    } else {
+    } else if (!aiPanelOpen.value) {
       inspectorOpen.value = true
     }
   } else {
@@ -992,6 +1181,7 @@ function toggleEditMode() {
 
 function enterEditAndAddFirst() {
   editMode.value = true
+  aiPanelOpen.value = false
   inspectorOpen.value = !isCompactLayout.value
   paletteCollapsed.value = isCompactLayout.value
   addNodeAtCenter('router')
@@ -1037,6 +1227,12 @@ function interfaceSlotTitle(node, iface) {
   return `${iface.name}${rateTxt} · 空闲（编辑模式可拖出连线）`
 }
 
+function revealInspectorUnlessAI() {
+  if (!aiPanelOpen.value) {
+    inspectorOpen.value = true
+  }
+}
+
 function addNodeAt(type, worldX, worldY) {
   if (!activeCanvas.value) return
   const meta = TOPOLOGY_NODE_TYPE_MAP[type] || TOPOLOGY_NODE_TYPE_MAP.custom
@@ -1059,6 +1255,7 @@ function addNodeAt(type, worldX, worldY) {
   }
   activeCanvas.value.nodes.push(node)
   selection.value = { kind: 'node', id: node.id }
+  aiPanelOpen.value = false
   inspectorOpen.value = true
   pushHistory(true)
 }
@@ -1095,6 +1292,7 @@ function addZoneAt(worldX, worldY) {
   }
   activeCanvas.value.zones.push(zone)
   selection.value = { kind: 'zone', id: zone.id }
+  aiPanelOpen.value = false
   inspectorOpen.value = true
   pushHistory(true)
 }
@@ -1151,7 +1349,7 @@ function onNodePointerDown(event, node) {
   cancelInlineRename()
   selection.value = { kind: 'node', id: node.id }
   if (!editMode.value) {
-    inspectorOpen.value = true
+    revealInspectorUnlessAI()
     return
   }
   interaction.value = {
@@ -1173,7 +1371,7 @@ function onZonePointerDown(event, zone) {
   cancelInlineRename()
   selection.value = { kind: 'zone', id: zone.id }
   if (!editMode.value) {
-    inspectorOpen.value = true
+    revealInspectorUnlessAI()
     return
   }
   // Dragging from header moves contained nodes along with the zone
@@ -1239,7 +1437,7 @@ function onInterfacePortPointerDown(event, node, iface) {
   if (event.button !== 0) return
   selection.value = { kind: 'node', id: node.id }
   if (!editMode.value) {
-    inspectorOpen.value = true
+    revealInspectorUnlessAI()
     return
   }
   const start = getInterfacePortPosition(node, iface.id, 'bottom') || getPortPosition(node, 'bottom')
@@ -1500,11 +1698,12 @@ function onWindowPointerUp() {
 
   if (state.kind === 'pan' && !state.moved && isCompactLayout.value) {
     inspectorOpen.value = false
+    aiPanelOpen.value = false
     paletteCollapsed.value = true
   } else if ((state.kind === 'drag-node' || state.kind === 'drag-zone' || state.kind === 'resize-zone') && state.moved) {
     pushHistory(true)
   } else if ((state.kind === 'drag-node' || state.kind === 'drag-zone') && !state.moved) {
-    inspectorOpen.value = true
+    revealInspectorUnlessAI()
   } else if (state.kind === 'connect') {
     const geometricHit = findTargetNodeAtPoint(state.current, state.sourceNodeId)
     const resolvedIface = hoverTargetIface.value || state.resolvedTargetIface || null
@@ -1551,7 +1750,7 @@ function onWindowPointerUp() {
         }
         activeCanvas.value.edges.push(edge)
         selection.value = { kind: 'edge', id: edge.id }
-        inspectorOpen.value = true
+        revealInspectorUnlessAI()
         pushHistory(true)
       }
     }
@@ -1607,7 +1806,7 @@ function fitToScreen() {
 function selectEdge(id) {
   cancelInlineRename()
   selection.value = { kind: 'edge', id }
-  inspectorOpen.value = true
+  revealInspectorUnlessAI()
 }
 
 function focusNodeById(nodeId) {
@@ -1667,8 +1866,8 @@ function updateSelectedNode(patch, commit = false) {
   const node = activeCanvas.value.nodes.find(n => n.id === selection.value.id)
   if (!node) return
   Object.assign(node, patch)
-  dirty.value = true
   if (commit) pushHistory(true)
+  else syncDirtyState()
 }
 
 function updateSelectedEdge(patch, commit = false) {
@@ -1692,8 +1891,8 @@ function updateSelectedEdge(patch, commit = false) {
     )
   }
   Object.assign(edge, patch)
-  dirty.value = true
   if (commit) pushHistory(true)
+  else syncDirtyState()
 }
 
 function updateSelectedZone(patch, commit = false) {
@@ -1701,14 +1900,15 @@ function updateSelectedZone(patch, commit = false) {
   const zone = activeCanvas.value.zones.find(z => z.id === selection.value.id)
   if (!zone) return
   Object.assign(zone, patch)
-  dirty.value = true
   if (commit) pushHistory(true)
+  else syncDirtyState()
 }
 
-function updateActiveCanvasMeta(patch) {
+function updateActiveCanvasMeta(patch, commit = false) {
   if (!activeCanvas.value) return
   Object.assign(activeCanvas.value, patch)
-  dirty.value = true
+  if (commit) pushHistory(true)
+  else syncDirtyState()
 }
 
 function onIconPicked(iconPath) {
@@ -1768,8 +1968,8 @@ function updateSelectedNodePort({ portId, patch, commit }) {
   const port = (node?.ports || []).find(p => p.id === portId)
   if (!port) return
   Object.assign(port, patch)
-  dirty.value = true
   if (commit) pushHistory(true)
+  else syncDirtyState()
 }
 
 function connectSelectedNodePort({ portId, targetNodeId, targetPortId }) {
@@ -1884,8 +2084,8 @@ function createCanvasFromModal() {
   activeCanvasId.value = next.id
   selection.value = null
   editMode.value = true
-  dirty.value = true
   resetHistoryForActiveCanvas()
+  syncDirtyState()
   closeNewCanvasModal()
   nextTick(() => {
     if (next.nodes.length) fitToScreen()
@@ -1903,8 +2103,8 @@ function duplicateActiveCanvas() {
   canvases.value.push(copy)
   activeCanvasId.value = copy.id
   selection.value = null
-  dirty.value = true
   resetHistoryForActiveCanvas()
+  syncDirtyState()
   toast.success(`已复制为「${copy.name}」`)
 }
 
@@ -1914,10 +2114,15 @@ function deleteActiveCanvas() {
   if (!window.confirm(`确定删除拓扑画布「${target.name}」吗？保存后将永久移除。`)) return
   const idx = canvases.value.findIndex(c => c.id === target.id)
   canvases.value.splice(idx, 1)
+  if (historyByCanvas.value[target.id]) {
+    const rest = { ...historyByCanvas.value }
+    delete rest[target.id]
+    historyByCanvas.value = rest
+  }
   activeCanvasId.value = canvases.value[Math.max(0, idx - 1)].id
   selection.value = null
-  dirty.value = true
-  resetHistoryForActiveCanvas()
+  ensureHistoryForCanvas(activeCanvas.value)
+  syncDirtyState()
   toast.info(`已移除画布「${target.name}」，请点击保存生效`)
 }
 
@@ -1955,8 +2160,8 @@ async function onImportFileSelected(event) {
     canvases.value.push(imported)
     activeCanvasId.value = imported.id
     selection.value = null
-    dirty.value = true
     resetHistoryForActiveCanvas()
+    syncDirtyState()
     await nextTick()
     fitToScreen()
     toast.success(`已导入拓扑「${imported.name}」，请点击保存`)
@@ -1967,30 +2172,40 @@ async function onImportFileSelected(event) {
 
 // ==================== Keyboard Shortcuts ====================
 
-function isTypingTarget(target) {
+function isTextEntryTarget(target) {
   if (!target) return false
+  if (target.isContentEditable) return true
   const tag = target.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+  if (tag === 'TEXTAREA') return true
+  if (tag === 'INPUT') {
+    const type = (target.type || 'text').toLowerCase()
+    return !['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset'].includes(type)
+  }
+  return false
 }
 
 function onKeydown(event) {
   const mod = event.metaKey || event.ctrlKey
-  if (mod && event.key.toLowerCase() === 's') {
+  const key = (event.key || '').toLowerCase()
+  if (mod && !event.altKey && (key === 's' || event.code === 'KeyS')) {
     event.preventDefault()
     if (dirty.value) saveDocument()
     return
   }
-  if (isTypingTarget(event.target)) return
+  if (isTextEntryTarget(event.target)) {
+    if (event.key === 'Escape' && !event.target.closest?.('dialog')) {
+      event.target.blur?.()
+    }
+    return
+  }
 
-  if (mod && event.key.toLowerCase() === 'z') {
-    if (!editMode.value) return
+  if (mod && !event.altKey && (key === 'z' || event.code === 'KeyZ')) {
     event.preventDefault()
     if (event.shiftKey) redo()
     else undo()
     return
   }
-  if (mod && event.key.toLowerCase() === 'y') {
-    if (!editMode.value) return
+  if (mod && !event.shiftKey && !event.altKey && (key === 'y' || event.code === 'KeyY')) {
     event.preventDefault()
     redo()
     return
@@ -2041,12 +2256,25 @@ watch(() => activeCanvas.value?.name, () => {
 watch(paletteCollapsed, collapsed => {
   if (!collapsed && isCompactLayout.value) {
     inspectorOpen.value = false
+    aiPanelOpen.value = false
   }
 })
 
 watch(inspectorOpen, open => {
-  if (open && isCompactLayout.value) {
-    paletteCollapsed.value = true
+  if (open) {
+    aiPanelOpen.value = false
+    if (isCompactLayout.value) {
+      paletteCollapsed.value = true
+    }
+  }
+})
+
+watch(aiPanelOpen, open => {
+  if (open) {
+    inspectorOpen.value = false
+    if (isCompactLayout.value) {
+      paletteCollapsed.value = true
+    }
   }
 })
 
@@ -2183,6 +2411,78 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.topo-history-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--strip-bg);
+  overflow: hidden;
+}
+
+.topo-history-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: var(--transition-smooth);
+}
+
+.topo-history-btn:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.12);
+  color: var(--ink);
+}
+
+.topo-history-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.topo-history-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+}
+
+.topo-ai-trigger {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(168, 85, 247, 0.14));
+  border: 1px solid rgba(99, 102, 241, 0.38);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.topo-ai-trigger:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.25), rgba(168, 85, 247, 0.22));
+  border-color: rgba(99, 102, 241, 0.58);
+}
+
+.topo-ai-trigger.active {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.32);
+}
+
+.btn-icon.active {
+  border-color: rgba(99, 102, 241, 0.48);
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--brand-light);
+}
+
+@media (max-width: 640px) {
+  .topo-history-lbl {
+    display: none;
+  }
 }
 
 .topo-dirty-pill {
