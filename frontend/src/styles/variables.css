@@ -53,6 +53,12 @@ body.theme-dark {
   --modal-border: rgba(255, 255, 255, 0.12);
   --popover-bg: #111827;
   --popover-border: rgba(255, 255, 255, 0.1);
+
+  --heat-0: rgba(148, 163, 184, 0.14);
+  --heat-1: rgba(99, 102, 241, 0.30);
+  --heat-2: rgba(99, 102, 241, 0.54);
+  --heat-3: rgba(79, 70, 229, 0.82);
+  --heat-4: #22d3ee;
 }
 
 /* ================= LIGHT MODE (VISIONOS FROSTED WHITE) ================= */
@@ -82,4 +88,10 @@ body.theme-light {
   --modal-border: #e2e8f0;
   --popover-bg: #ffffff;
   --popover-border: #e2e8f0;
+
+  --heat-0: #e2e8f0;
+  --heat-1: #c7d2fe;
+  --heat-2: #818cf8;
+  --heat-3: #4f46e5;
+  --heat-4: #0891b2;
 }

@@ -436,33 +436,35 @@
       </label>
     </SpotlightCard>
 
-    <!-- Fixed Floating Tooltip for Bars & Heatmap -->
-    <div
-      v-if="hoverTip.visible && hoverTip.item"
-      class="day-tooltip"
-      :style="{ left: `${hoverTip.x}px`, top: `${hoverTip.y}px` }"
-      role="status"
-    >
-      <div class="tt-head mono">
-        <span>{{ hoverTip.item.date }}</span>
-        <span>{{ weekDayLabel(hoverTip.item.dow) }}</span>
+    <!-- Fixed Floating Tooltip teleported to body so ancestor transform never offsets viewport coordinates -->
+    <Teleport to="body">
+      <div
+        v-if="hoverTip.visible && hoverTip.item"
+        class="wol-day-tooltip"
+        :style="{ left: `${hoverTip.x}px`, top: `${hoverTip.y}px` }"
+        role="status"
+      >
+        <div class="wol-tt-head mono">
+          <span>{{ hoverTip.item.date }}</span>
+          <span>{{ weekDayLabel(hoverTip.item.dow) }}</span>
+        </div>
+        <div class="wol-tt-row">
+          <span class="wol-tt-key">在线时长</span>
+          <strong class="mono">{{ formatHostDuration(hoverTip.item.online_seconds) }}</strong>
+        </div>
+        <div class="wol-tt-row">
+          <span class="wol-tt-key">开机次数</span>
+          <strong class="mono">
+            {{ hoverTip.item.boot_count }} 次{{ hoverTip.item.wol_boots ? ` (WOL ${hoverTip.item.wol_boots})` : '' }}
+          </strong>
+        </div>
+        <div v-if="hoverTip.item.avg_cpu" class="wol-tt-row">
+          <span class="wol-tt-key">均 CPU / GPU</span>
+          <strong class="mono">{{ hoverTip.item.avg_cpu }}% / {{ hoverTip.item.avg_gpu || 0 }}%</strong>
+        </div>
+        <div class="wol-tt-hint">点击下钻查看当日 24h 时段与负载</div>
       </div>
-      <div class="tt-row">
-        <span class="tt-key">在线时长</span>
-        <strong class="mono">{{ formatHostDuration(hoverTip.item.online_seconds) }}</strong>
-      </div>
-      <div class="tt-row">
-        <span class="tt-key">开机次数</span>
-        <strong class="mono">
-          {{ hoverTip.item.boot_count }} 次{{ hoverTip.item.wol_boots ? ` (WOL ${hoverTip.item.wol_boots})` : '' }}
-        </strong>
-      </div>
-      <div v-if="hoverTip.item.avg_cpu" class="tt-row">
-        <span class="tt-key">均 CPU / GPU</span>
-        <strong class="mono">{{ hoverTip.item.avg_cpu }}% / {{ hoverTip.item.avg_gpu || 0 }}%</strong>
-      </div>
-      <div class="tt-hint">点击下钻查看当日 24h 时段与负载</div>
-    </div>
+    </Teleport>
   </div>
 </template>
 
@@ -731,15 +733,16 @@ const hoverTip = reactive({ visible: false, item: null, x: 0, y: 0 })
 
 function positionTip(e) {
   const pad = 12
-  const w = 190
-  const h = 110
+  const w = 196
+  const h = 118
   let x = e.clientX + 14
-  let y = e.clientY - 14
+  let y = e.clientY + 14
   if (x + w > window.innerWidth - pad) x = e.clientX - w - 14
-  if (y + h > window.innerHeight - pad) y = window.innerHeight - h - pad
+  if (y + h > window.innerHeight - pad) y = e.clientY - h - 14
+  if (x < pad) x = pad
   if (y < pad) y = pad
-  hoverTip.x = x
-  hoverTip.y = y
+  hoverTip.x = Math.round(x)
+  hoverTip.y = Math.round(y)
 }
 
 function showDayTip(e, item) {
@@ -810,6 +813,7 @@ onBeforeUnmount(() => {
   gap: 14px;
   min-width: 0;
 }
+.history-workspace > * { min-width: 0; }
 .range-card :deep(.card-inner) { padding: 12px 16px; }
 .range-bar {
   display: flex;
@@ -1138,17 +1142,11 @@ onBeforeUnmount(() => {
 .hm-cell.static { cursor: default; display: inline-block; }
 .hm-cell:not(.static):hover { border-color: var(--ink); transform: scale(1.18); }
 .hm-cell.selected { border-color: #fff; box-shadow: 0 0 0 1.5px var(--brand); }
-.hm-l0 { background: rgba(148, 163, 184, 0.14); }
-.hm-l1 { background: rgba(99, 102, 241, 0.30); }
-.hm-l2 { background: rgba(99, 102, 241, 0.54); }
-.hm-l3 { background: rgba(79, 70, 229, 0.82); }
-.hm-l4 { background: #22d3ee; }
-
-:global(body.theme-light) .hm-l0 { background: #e2e8f0; }
-:global(body.theme-light) .hm-l1 { background: #c7d2fe; }
-:global(body.theme-light) .hm-l2 { background: #818cf8; }
-:global(body.theme-light) .hm-l3 { background: #4f46e5; }
-:global(body.theme-light) .hm-l4 { background: #0891b2; }
+.hm-l0 { background: var(--heat-0); }
+.hm-l1 { background: var(--heat-1); }
+.hm-l2 { background: var(--heat-2); }
+.hm-l3 { background: var(--heat-3); }
+.hm-l4 { background: var(--heat-4); }
 
 .heatmap-legend {
   margin-top: 10px;
@@ -1328,43 +1326,6 @@ onBeforeUnmount(() => {
   color: var(--ink-secondary);
 }
 
-/* Floating Day Tooltip */
-.day-tooltip {
-  position: fixed;
-  z-index: 80;
-  pointer-events: none;
-  min-width: 175px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: var(--popover-bg);
-  border: 1px solid var(--card-border-hover);
-  box-shadow: var(--shadow-card);
-  font-size: 11.5px;
-}
-.tt-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  font-weight: 700;
-  color: var(--ink);
-  margin-bottom: 4px;
-}
-.tt-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 2px;
-  color: var(--ink-secondary);
-}
-.tt-key { color: var(--muted); }
-.tt-hint {
-  margin-top: 5px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
-  font-size: 10.5px;
-  color: var(--brand-light);
-}
-
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 1120px) {
@@ -1380,4 +1341,49 @@ onBeforeUnmount(() => {
   .summary-grid { grid-template-columns: minmax(0, 1fr); }
   .month-mini-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+</style>
+
+<style>
+.wol-day-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  min-width: 180px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--popover-bg);
+  border: 1px solid var(--card-border-hover);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.wol-day-tooltip .mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.wol-tt-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.wol-tt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+  color: var(--ink-secondary);
+}
+.wol-tt-key { color: var(--muted); }
+.wol-tt-hint {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--brand-light);
+}
+body.theme-light .wol-tt-hint { color: #4f46e5; }
 </style>
