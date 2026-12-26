@@ -1,0 +1,2294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GateHome · 局域网主机历史数据查看优化设计稿</title>
+  <style>
+    :root {
+      --brand: #6366f1;
+      --brand-light: #818cf8;
+      --brand-cyan: #06b6d4;
+      --brand-purple: #a855f7;
+      --brand-gradient: linear-gradient(135deg, #6366f1 0%, #06b6d4 100%);
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --orange: #f97316;
+      --bad: #f43f5e;
+      --info: #38bdf8;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --radius-card: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --radius-pill: 999px;
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    body.theme-dark {
+      color-scheme: dark;
+      --canvas: #090d16;
+      --canvas-glow: radial-gradient(900px 420px at 14% -5%, rgba(99, 102, 241, 0.14), transparent 60%),
+                     radial-gradient(760px 380px at 88% 0%, rgba(6, 182, 212, 0.10), transparent 60%);
+      --card-bg: rgba(17, 24, 39, 0.78);
+      --card-hover: rgba(23, 32, 51, 0.92);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --card-border-hover: rgba(99, 102, 241, 0.42);
+      --inner-hi: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      --ink: #f8fafc;
+      --ink-2: #cbd5e1;
+      --muted: #94a3b8;
+      --faint: #64748b;
+      --line: rgba(255, 255, 255, 0.08);
+      --strip-bg: rgba(15, 23, 42, 0.66);
+      --input-bg: rgba(15, 23, 42, 0.9);
+      --shadow-card: 0 8px 30px rgba(0, 0, 0, 0.38);
+      --tooltip-bg: rgba(15, 23, 42, 0.96);
+      --heat-0: rgba(148, 163, 184, 0.09);
+      --heat-1: rgba(99, 102, 241, 0.28);
+      --heat-2: rgba(99, 102, 241, 0.50);
+      --heat-3: rgba(79, 70, 229, 0.78);
+      --heat-4: #22d3ee;
+      --offline-stripe: repeating-linear-gradient(
+        -45deg,
+        rgba(148, 163, 184, 0.06),
+        rgba(148, 163, 184, 0.06) 5px,
+        transparent 5px,
+        transparent 10px
+      );
+    }
+
+    body.theme-light {
+      color-scheme: light;
+      --canvas: #f1f5f9;
+      --canvas-glow: radial-gradient(900px 420px at 14% -5%, rgba(99, 102, 241, 0.10), transparent 60%),
+                     radial-gradient(760px 380px at 88% 0%, rgba(6, 182, 212, 0.08), transparent 60%);
+      --card-bg: rgba(255, 255, 255, 0.88);
+      --card-hover: #ffffff;
+      --card-border: rgba(203, 213, 225, 0.85);
+      --card-border-hover: rgba(99, 102, 241, 0.45);
+      --inner-hi: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      --ink: #0f172a;
+      --ink-2: #334155;
+      --muted: #475569;
+      --faint: #64748b;
+      --line: #e2e8f0;
+      --strip-bg: #f8fafc;
+      --input-bg: #ffffff;
+      --shadow-card: 0 4px 18px rgba(15, 23, 42, 0.05);
+      --tooltip-bg: rgba(255, 255, 255, 0.98);
+      --heat-0: #e2e8f0;
+      --heat-1: #c7d2fe;
+      --heat-2: #818cf8;
+      --heat-3: #4f46e5;
+      --heat-4: #0891b2;
+      --offline-stripe: repeating-linear-gradient(
+        -45deg,
+        rgba(100, 116, 139, 0.09),
+        rgba(100, 116, 139, 0.09) 5px,
+        transparent 5px,
+        transparent 10px
+      );
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: var(--sans);
+      background-color: var(--canvas);
+      background-image: var(--canvas-glow);
+      background-attachment: fixed;
+      color: var(--ink);
+      min-height: 100vh;
+      line-height: 1.5;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    /* Prototype Banner */
+    .proto-bar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: var(--card-bg);
+      border-bottom: 1px solid var(--line);
+      padding: 10px 20px;
+    }
+    .proto-bar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+    }
+    .proto-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .proto-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--brand-gradient);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+      flex-shrink: 0;
+    }
+    .proto-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .proto-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .proto-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    /* Shell Container */
+    .stage-wrap {
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+    }
+    .stage {
+      width: 100%;
+      max-width: 1320px;
+      display: grid;
+      gap: 16px;
+      transition: max-width 0.3s var(--ease);
+    }
+    .stage.mobile-preview {
+      max-width: 412px;
+      border: 1px solid var(--card-border);
+      border-radius: 28px;
+      padding: 14px;
+      background: var(--canvas);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+    }
+
+    /* Card */
+    .card {
+      position: relative;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card), var(--inner-hi);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      padding: 18px 20px;
+      transition: border-color 0.2s ease, background-color 0.2s ease;
+    }
+    .card:hover { border-color: var(--card-border-hover); }
+
+    /* Buttons & Badges */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--strip-bg);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+    .btn:hover { border-color: var(--brand); color: var(--ink); }
+    .btn-primary {
+      background: var(--brand-gradient);
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.32);
+    }
+    .btn-primary:hover { filter: brightness(1.08); color: #fff; }
+    .btn-sm { height: 30px; padding: 0 10px; font-size: 12px; }
+    .btn-xs { height: 26px; padding: 0 8px; font-size: 11.5px; border-radius: 7px; }
+    .btn.active-btn {
+      background: rgba(99, 102, 241, 0.16);
+      border-color: var(--brand);
+      color: var(--brand-light);
+    }
+    body.theme-light .btn.active-btn { color: #4f46e5; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-ok { background: rgba(16, 185, 129, 0.14); color: var(--ok); border-color: rgba(16, 185, 129, 0.28); }
+    .badge-warn { background: rgba(245, 158, 11, 0.14); color: var(--warn); border-color: rgba(245, 158, 11, 0.28); }
+    .badge-brand { background: rgba(99, 102, 241, 0.15); color: var(--brand-light); border-color: rgba(99, 102, 241, 0.32); }
+    body.theme-light .badge-brand { color: #4f46e5; }
+    .badge-cyan { background: rgba(6, 182, 212, 0.14); color: var(--brand-cyan); border-color: rgba(6, 182, 212, 0.28); }
+    .badge-neutral { background: var(--strip-bg); color: var(--muted); border-color: var(--line); }
+
+    /* Page Head */
+    .page-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .page-head h1 { margin: 0; font-size: 22px; font-weight: 750; letter-spacing: -0.02em; }
+    .page-head p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+
+    /* Host Strip */
+    .host-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+      gap: 10px;
+    }
+    .host-tab {
+      text-align: left;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      color: var(--ink);
+      cursor: pointer;
+      display: grid;
+      gap: 7px;
+      font: inherit;
+      min-width: 0;
+      transition: all 0.16s ease;
+    }
+    .host-tab:hover { border-color: var(--card-border-hover); transform: translateY(-1px); }
+    .host-tab.active {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.35), var(--shadow-card);
+      background: var(--card-hover);
+    }
+    .host-tab-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+    .host-tab-name { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 13.5px; min-width: 0; }
+    .host-tab-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .host-tab-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      font-size: 11.5px;
+      color: var(--muted);
+      min-width: 0;
+    }
+    .host-tab-meta > span {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .dot-online { background: var(--ok); box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22); }
+    .dot-offline { background: var(--warn); }
+
+    /* Hero + View Tabs */
+    .hero-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .hero-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .host-icon-box {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      color: var(--ok);
+      flex-shrink: 0;
+    }
+    .host-icon-box.offline {
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.32);
+      color: var(--warn);
+    }
+    .hero-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .hero-title h2 { margin: 0; font-size: 16.5px; font-weight: 700; }
+    .hero-specs { margin-top: 4px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .view-tabs-row {
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 11px;
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+      gap: 3px;
+    }
+    .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 13px;
+      border-radius: 8px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+    .seg-btn:hover { color: var(--ink); }
+    .seg-btn.active {
+      background: var(--brand);
+      color: #fff;
+      box-shadow: 0 3px 12px rgba(99, 102, 241, 0.35);
+    }
+
+    /* History Range Bar */
+    .range-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      padding: 12px 16px;
+    }
+    .range-left, .range-right {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .ym-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px;
+      border-radius: 9px;
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+    }
+    .ym-ctrl select {
+      height: 26px;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 0 6px;
+      cursor: pointer;
+      outline: none;
+    }
+    .toggle-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--strip-bg);
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle-chip input { accent-color: var(--brand); margin: 0; }
+
+    /* Summary KPI Strip */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .sum-card {
+      padding: 13px 15px;
+      border-radius: var(--radius-md);
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      box-shadow: var(--inner-hi);
+      display: grid;
+      gap: 4px;
+    }
+    .sum-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .sum-val {
+      font-size: 20px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .sum-sub {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .delta-up { color: var(--ok); font-weight: 650; }
+    .delta-down { color: var(--warn); font-weight: 650; }
+
+    /* Section Header */
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .sec-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .sec-title h3 { margin: 0; font-size: 15px; font-weight: 700; }
+    .sec-sub { font-size: 12px; color: var(--muted); }
+
+    /* Daily Bar Chart */
+    .bar-wrap {
+      position: relative;
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr);
+      gap: 8px;
+      height: 200px;
+      padding: 14px 12px 10px;
+      border-radius: var(--radius-md);
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+    }
+    .y-axis {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding-bottom: 20px;
+      font-size: 10.5px;
+      color: var(--muted);
+      user-select: none;
+    }
+    .bar-plot {
+      position: relative;
+      min-width: 0;
+      height: 100%;
+    }
+    .bar-grid {
+      position: absolute;
+      inset: 0 0 20px 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    .bar-grid span { border-top: 1px dashed var(--line); width: 100%; }
+    .avg-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      border-top: 1.5px dashed rgba(129, 140, 248, 0.72);
+      pointer-events: none;
+      z-index: 2;
+      transition: bottom 0.25s var(--ease);
+    }
+    .avg-tag {
+      position: absolute;
+      right: 4px;
+      top: -19px;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: rgba(99, 102, 241, 0.18);
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      color: var(--brand-light);
+      white-space: nowrap;
+    }
+    body.theme-light .avg-tag { color: #4f46e5; background: rgba(99, 102, 241, 0.10); }
+
+    .bars-flex {
+      position: relative;
+      z-index: 3;
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 100%;
+      padding: 0 4px;
+    }
+    .bar-col {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 5px;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+      min-width: 0;
+    }
+    .bar-track {
+      width: 100%;
+      max-width: 22px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 3px;
+    }
+    .boot-dots {
+      display: flex;
+      gap: 2px;
+      height: 5px;
+      align-items: center;
+    }
+    .boot-dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--brand-cyan);
+      opacity: 0.85;
+    }
+    .bar-pill {
+      width: 100%;
+      border-radius: 5px 5px 2px 2px;
+      background: var(--brand-gradient);
+      opacity: 0.72;
+      transition: height 0.25s var(--ease), opacity 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .bar-pill.zero {
+      background: var(--line);
+      opacity: 0.55;
+    }
+    .bar-col:hover .bar-pill { opacity: 0.96; transform: scaleY(1.02); transform-origin: bottom; }
+    .bar-col.selected .bar-pill {
+      opacity: 1;
+      box-shadow: 0 0 0 2px var(--brand-light), 0 4px 16px rgba(99, 102, 241, 0.45);
+    }
+    .bar-lbl {
+      height: 15px;
+      line-height: 15px;
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .bar-col.selected .bar-lbl { color: var(--brand-light); font-weight: 700; }
+    body.theme-light .bar-col.selected .bar-lbl { color: #4f46e5; }
+
+    /* Floating Chart Tooltip */
+    .chart-tooltip {
+      position: fixed;
+      z-index: 100;
+      pointer-events: none;
+      background: var(--tooltip-bg);
+      border: 1px solid var(--card-border-hover);
+      border-radius: 10px;
+      padding: 9px 11px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      font-size: 11.5px;
+      min-width: 170px;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+    .chart-tooltip.show { opacity: 1; transform: translateY(0); }
+    .tt-title { font-weight: 700; margin-bottom: 5px; color: var(--ink); display: flex; justify-content: space-between; gap: 10px; }
+    .tt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink-2); margin-top: 2px; }
+    .tt-key { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+    .tt-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .tt-hint { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--brand-light); }
+
+    /* Annual Heatmap */
+    .year-wrap { display: grid; gap: 12px; }
+    .month-mini-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .month-mini-btn {
+      padding: 7px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--strip-bg);
+      color: var(--ink);
+      cursor: pointer;
+      display: grid;
+      gap: 3px;
+      text-align: center;
+      font: inherit;
+      transition: all 0.15s ease;
+    }
+    .month-mini-btn:hover { border-color: var(--brand); transform: translateY(-1px); }
+    .month-mini-lbl { font-size: 10.5px; color: var(--muted); }
+    .month-mini-val { font-size: 11.5px; font-weight: 700; }
+    .month-mini-bar { height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+    .month-mini-bar > span { display: block; height: 100%; background: var(--brand-gradient); border-radius: 99px; }
+
+    .heatmap-scroll {
+      overflow-x: auto;
+      padding: 12px;
+      border-radius: var(--radius-md);
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+    }
+    .heatmap-months {
+      display: grid;
+      grid-template-columns: 28px repeat(52, 14px);
+      gap: 3px;
+      margin-bottom: 5px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .heatmap-grid {
+      display: grid;
+      grid-template-columns: 28px repeat(52, 14px);
+      grid-auto-rows: 14px;
+      gap: 3px;
+      align-items: center;
+    }
+    .hm-wday { font-size: 10px; color: var(--muted); text-align: right; padding-right: 5px; }
+    .hm-cell {
+      width: 14px;
+      height: 14px;
+      border-radius: 3.5px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .hm-cell:hover { transform: scale(1.22); border-color: var(--ink); z-index: 2; }
+    .hm-cell.selected { border-color: #fff; box-shadow: 0 0 0 1.5px var(--brand); }
+    .hm-l0 { background: var(--heat-0); }
+    .hm-l1 { background: var(--heat-1); }
+    .hm-l2 { background: var(--heat-2); }
+    .hm-l3 { background: var(--heat-3); }
+    .hm-l4 { background: var(--heat-4); }
+
+    .heatmap-legend {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .legend-scale { display: inline-flex; align-items: center; gap: 5px; }
+    .legend-scale .hm-cell { cursor: default; }
+    .legend-scale .hm-cell:hover { transform: none; border-color: transparent; }
+
+    /* Interactive Metric Replay SVG */
+    .metric-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .series-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .series-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--line);
+      background: var(--strip-bg);
+      color: var(--ink-2);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s ease, border-color 0.15s ease;
+    }
+    .series-pill.off { opacity: 0.36; }
+    .series-pill:hover { border-color: var(--brand); }
+
+    .svg-chart-shell {
+      position: relative;
+      border-radius: var(--radius-md);
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+      padding: 10px 12px 6px;
+      overflow: hidden;
+    }
+    .svg-chart {
+      width: 100%;
+      height: 220px;
+      display: block;
+      cursor: crosshair;
+      touch-action: pan-y;
+    }
+    .metric-stats-row {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .stat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .stat-chip strong { color: var(--ink); font-weight: 650; }
+
+    /* Day 24h Gantt + Sessions Split */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+    .gantt-box {
+      padding: 13px 14px;
+      border-radius: var(--radius-md);
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+      margin-bottom: 14px;
+      display: grid;
+      gap: 9px;
+    }
+    .gantt-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .gantt-track {
+      position: relative;
+      height: 28px;
+      border-radius: 8px;
+      background: rgba(148, 163, 184, 0.12);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+    .gantt-seg {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      border-radius: 5px;
+      background: linear-gradient(90deg, #10b981, #06b6d4);
+      cursor: pointer;
+      transition: filter 0.15s ease, transform 0.15s ease;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 5px;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      overflow: hidden;
+    }
+    .gantt-seg.wol { background: linear-gradient(90deg, #6366f1, #06b6d4); }
+    .gantt-seg:hover, .gantt-seg.hl { filter: brightness(1.16); box-shadow: 0 0 0 1.5px #fff; z-index: 2; }
+    .gantt-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .gantt-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .gantt-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .lg-swatch { width: 10px; height: 10px; border-radius: 3px; }
+
+    /* Sessions Ledger */
+    .filter-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .pill-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .filter-pill {
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--line);
+      background: var(--strip-bg);
+      color: var(--ink-2);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .filter-pill.active {
+      background: rgba(99, 102, 241, 0.16);
+      border-color: var(--brand);
+      color: var(--brand-light);
+    }
+    body.theme-light .filter-pill.active { color: #4f46e5; }
+
+    .ledger { display: grid; gap: 8px; }
+    .ledger-item {
+      border-radius: 10px;
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+      overflow: hidden;
+      transition: border-color 0.15s ease;
+    }
+    .ledger-item:hover, .ledger-item.hl { border-color: var(--card-border-hover); }
+    .ledger-row {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      padding: 10px 13px;
+      cursor: pointer;
+      display: grid;
+      grid-template-columns: 12px minmax(0, 1.4fr) auto auto auto;
+      align-items: center;
+      gap: 12px;
+    }
+    .ledger-time { font-weight: 650; font-size: 12.5px; color: var(--ink); }
+    .ledger-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .ledger-load { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+    .ledger-dur { font-size: 12.5px; font-weight: 700; color: var(--brand-light); white-space: nowrap; }
+    body.theme-light .ledger-dur { color: #4f46e5; }
+    .ledger-detail {
+      padding: 10px 14px 12px 35px;
+      border-top: 1px dashed var(--line);
+      background: rgba(99, 102, 241, 0.04);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      font-size: 11.5px;
+    }
+    .ld-kv { display: grid; gap: 2px; }
+    .ld-k { color: var(--muted); font-size: 10.5px; }
+    .ld-v { color: var(--ink); font-weight: 650; }
+
+    .pager {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Live Overview View */
+    .live-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .hw-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .hw-box {
+      padding: 13px 14px;
+      border-radius: 10px;
+      background: var(--strip-bg);
+      border: 1px solid var(--line);
+      display: grid;
+      gap: 8px;
+    }
+    .hw-top { display: flex; justify-content: space-between; align-items: center; }
+    .meter { height: 7px; border-radius: 99px; background: rgba(148, 163, 184, 0.18); overflow: hidden; }
+    .meter > span { display: block; height: 100%; border-radius: 99px; background: var(--brand-gradient); }
+
+    /* Notice Banner for Probe Mode */
+    .probe-banner {
+      padding: 13px 16px;
+      border-radius: var(--radius-md);
+      border: 1px dashed rgba(99, 102, 241, 0.38);
+      background: rgba(99, 102, 241, 0.07);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 120;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--tooltip-bg);
+      border: 1px solid var(--brand);
+      color: var(--ink);
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: all 0.2s var(--ease);
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Responsive + Mobile Preview */
+    @media (max-width: 1080px) {
+      .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .live-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .summary-grid, .live-kpi-grid, .hw-grid, .ledger-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .month-mini-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .ledger-row { grid-template-columns: 10px minmax(0, 1fr) auto; }
+      .ledger-load, .ledger-chevron { display: none; }
+    }
+    .stage.mobile-preview .summary-grid,
+    .stage.mobile-preview .live-kpi-grid,
+    .stage.mobile-preview .hw-grid,
+    .stage.mobile-preview .ledger-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stage.mobile-preview .month-mini-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .stage.mobile-preview .ledger-row { grid-template-columns: 10px minmax(0, 1fr) auto; }
+    .stage.mobile-preview .ledger-load,
+    .stage.mobile-preview .ledger-chevron { display: none; }
+    .stage.mobile-preview .card { padding: 14px; }
+    .stage.mobile-preview .host-strip { grid-template-columns: 1fr; }
+  </style>
+</head>
+<body class="theme-dark">
+  <!-- Prototype Control Bar -->
+  <div class="proto-bar">
+    <div class="proto-bar-inner">
+      <div class="proto-brand">
+        <div class="proto-logo" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        </div>
+        <div>
+          <div class="proto-title">GateHome · 局域网主机「历史数据查看」交互设计稿</div>
+          <div class="proto-sub">Aurora Next 双主题 · 零外部图表库原生 SVG · 点击柱子/热力格支持单日下钻联动</div>
+        </div>
+      </div>
+      <div class="proto-controls">
+        <div class="segmented" role="group" aria-label="视口模式">
+          <button type="button" class="seg-btn active" id="vp-desktop" onclick="setViewport('desktop')">桌面端</button>
+          <button type="button" class="seg-btn" id="vp-mobile" onclick="setViewport('mobile')">移动端</button>
+        </div>
+        <button type="button" class="btn btn-sm" id="theme-btn" onclick="toggleTheme()">切换亮色主题</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Stage -->
+  <div class="stage-wrap">
+    <main class="stage" id="stage">
+      <!-- Page Header -->
+      <header class="page-head">
+        <div>
+          <h1>局域网主机</h1>
+          <p>远程 Wake-on-LAN 唤醒、Windows 托盘小软件汇报、在线时长与历史负载复盘</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" onclick="showToast('演示：打开局域网 ARP 导入弹窗')">从局域网 ARP 导入</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="showToast('演示：打开新增主机弹窗')">+ 新增主机</button>
+        </div>
+      </header>
+
+      <!-- Host Switcher -->
+      <section class="host-strip" id="host-strip" aria-label="主机切换栏"></section>
+
+      <!-- Hero Card + View Mode Tabs -->
+      <section class="card" id="hero-card"></section>
+
+      <!-- Dynamic Workspace: History Analytics OR Live Overview -->
+      <div id="workspace" style="display:grid;gap:16px;"></div>
+    </main>
+  </div>
+
+  <!-- Floating Tooltip & Toast -->
+  <div class="chart-tooltip" id="tooltip" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    // ---------- Deterministic Realistic Mock Data (Anchored to 2026-12-26) ----------
+    const TODAY = '2026-12-26';
+
+    function mulberry32(seed) {
+      return function() {
+        let t = seed += 0x6D2B79F5;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function fmtDate(d) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function generateYearDaily(seed, mode) {
+      const rand = mulberry32(seed);
+      const map = {};
+      const start = new Date(2026, 0, 1);
+      const end = new Date(2026, 11, 26);
+      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+        const key = fmtDate(d);
+        const dow = d.getDay();
+        const isWeekend = dow === 0 || dow === 6;
+        let hours = 0;
+        let boots = 0;
+        let wolBoots = 0;
+        if (mode === 'agent') {
+          const skip = rand() < (isWeekend ? 0.08 : 0.14);
+          if (!skip) {
+            hours = isWeekend ? (4.5 + rand() * 10.5) : (2.2 + rand() * 8.2);
+            if (rand() < 0.07) hours = Math.min(23.2, hours + 8);
+            boots = 1 + (rand() < 0.42 ? 1 : 0) + (rand() < 0.12 ? 1 : 0);
+            wolBoots = Math.min(boots, rand() < 0.45 ? 1 : 0);
+          }
+        } else {
+          // PVE server: mostly 24h online with occasional maintenance reboots
+          hours = rand() < 0.03 ? (16 + rand() * 7) : 24;
+          boots = hours < 24 ? 1 : (rand() < 0.04 ? 1 : 0);
+          wolBoots = boots > 0 && rand() < 0.5 ? 1 : 0;
+        }
+        map[key] = {
+          date: key,
+          dow,
+          online_seconds: Math.round(hours * 3600),
+          boot_count: boots,
+          wol_boots: wolBoots,
+          avg_cpu: mode === 'agent' ? +(12 + rand() * 34).toFixed(1) : 0,
+          max_cpu: mode === 'agent' ? +(58 + rand() * 39).toFixed(1) : 0,
+          avg_gpu: mode === 'agent' ? +(8 + rand() * 44).toFixed(1) : 0
+        };
+      }
+      // Make today look rich
+      if (mode === 'agent') {
+        map[TODAY] = { date: TODAY, dow: 6, online_seconds: 9 * 3600 + 42 * 60, boot_count: 2, wol_boots: 1, avg_cpu: 31.4, max_cpu: 91.6, avg_gpu: 42.8 };
+      } else {
+        map[TODAY] = { date: TODAY, dow: 6, online_seconds: 23 * 3600 + 50 * 60, boot_count: 0, wol_boots: 0, avg_cpu: 0, max_cpu: 0, avg_gpu: 0 };
+      }
+      return map;
+    }
+
+    function generateSessions(seed, mode, dailyMap) {
+      const rand = mulberry32(seed + 99);
+      const list = [];
+      const keys = Object.keys(dailyMap).sort().reverse().slice(0, 45);
+      let idx = 1;
+      for (const key of keys) {
+        const stat = dailyMap[key];
+        if (!stat || stat.online_seconds === 0) continue;
+        if (mode === 'probe') {
+          if (idx === 1) {
+            list.push({
+              id: `sess-${idx++}`,
+              date: key,
+              started_at: '2026-12-18 03:12',
+              ended_at: '运行中',
+              running: true,
+              duration_sec: 8 * 86400 + 20 * 3600 + 38 * 60,
+              source: 'probe',
+              via: 'TCP 端口探活上线 (8006)',
+              start_min: 0,
+              end_min: 1430,
+              clipped_start: true,
+              clipped_end: false,
+              avg_cpu: 0, max_cpu: 0, max_gpu: 0, max_temp: 0, net_gb: 0
+            });
+          } else if (stat.boot_count > 0) {
+            const sm = Math.floor(120 + rand() * 600);
+            const dur = Math.floor((14 + rand() * 8) * 3600);
+            list.push({
+              id: `sess-${idx++}`,
+              date: key,
+              started_at: `${key} ${String(Math.floor(sm / 60)).padStart(2, '0')}:${String(sm % 60).padStart(2, '0')}`,
+              ended_at: `${key} 23:55`,
+              running: false,
+              duration_sec: dur,
+              source: stat.wol_boots ? 'wol' : 'probe',
+              via: stat.wol_boots ? '经 GateHome WOL 唤醒上线' : 'TCP 端口探活上线 (8006)',
+              start_min: sm,
+              end_min: 1435,
+              clipped_start: false,
+              clipped_end: false,
+              avg_cpu: 0, max_cpu: 0, max_gpu: 0, max_temp: 0, net_gb: 0
+            });
+          }
+          continue;
+        }
+        const count = Math.max(1, stat.boot_count);
+        let cursorMin = key === TODAY ? 550 : Math.floor(480 + rand() * 180);
+        const totalMin = Math.round(stat.online_seconds / 60);
+        for (let c = 0; c < count; c++) {
+          const share = c === count - 1 ? Math.max(35, Math.round(totalMin / count)) : Math.max(40, Math.round((totalMin / count) * (0.7 + rand() * 0.5)));
+          const sMin = Math.min(1320, cursorMin);
+          const eMin = Math.min(1435, sMin + share);
+          const isRunning = key === TODAY && c === count - 1;
+          const isWol = c === 0 && stat.wol_boots > 0;
+          const isTimeout = !isRunning && rand() < 0.14;
+          const src = isTimeout ? 'timeout' : (isWol ? 'wol' : 'agent');
+          const via = isTimeout
+            ? '汇报超时离线（疑似异常休眠或断电）'
+            : (isWol ? '经 GateHome WOL 唤醒开机' : 'Windows 小软件 · 开机自动汇报');
+          const fmtHM = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+          list.push({
+            id: `sess-${idx++}`,
+            date: key,
+            started_at: `${key} ${fmtHM(sMin)}`,
+            ended_at: isRunning ? '运行中' : `${key} ${fmtHM(eMin)}`,
+            running: isRunning,
+            duration_sec: (eMin - sMin) * 60,
+            source: src,
+            via,
+            start_min: sMin,
+            end_min: eMin,
+            clipped_start: c === 0 && rand() < 0.12 && key !== TODAY,
+            clipped_end: false,
+            avg_cpu: +(18 + rand() * 26).toFixed(1),
+            max_cpu: +(62 + rand() * 35).toFixed(1),
+            max_gpu: +(40 + rand() * 58).toFixed(1),
+            max_temp: Math.round(58 + rand() * 23),
+            net_gb: +(1.2 + rand() * 28).toFixed(1)
+          });
+          cursorMin = eMin + Math.floor(55 + rand() * 110);
+        }
+      }
+      return list.sort((a, b) => (b.started_at > a.started_at ? 1 : -1));
+    }
+
+    function generateMetricsPoints(seed, count, labelFn, segments) {
+      const rand = mulberry32(seed);
+      const pts = [];
+      let cpu = 24, gpu = 30, ram = 54, rx = 12, tx = 2.4;
+      for (let i = 0; i < count; i++) {
+        const ratio = i / (count - 1);
+        const minuteOfDay = ratio * 1440;
+        let online = true;
+        if (segments) {
+          online = segments.some(s => minuteOfDay >= s.start_min && minuteOfDay <= s.end_min);
+        } else {
+          // occasional offline gap
+          if (i >= Math.floor(count * 0.28) && i <= Math.floor(count * 0.36)) online = false;
+        }
+        if (!online) {
+          pts.push({ idx: i, label: labelFn(i, count), online: false });
+          continue;
+        }
+        cpu = Math.max(6, Math.min(92, cpu + (rand() - 0.48) * 18));
+        gpu = Math.max(2, Math.min(96, gpu + (rand() - 0.49) * 24));
+        ram = Math.max(36, Math.min(86, ram + (rand() - 0.5) * 6));
+        rx = Math.max(0.2, Math.min(115, rx + (rand() - 0.47) * 22));
+        tx = Math.max(0.1, Math.min(35, tx + (rand() - 0.48) * 7));
+        const cpuPeak = Math.min(100, cpu + 6 + rand() * 14);
+        const gpuPeak = Math.min(100, gpu + 4 + rand() * 15);
+        pts.push({
+          idx: i,
+          label: labelFn(i, count),
+          online: true,
+          cpu: +cpu.toFixed(1),
+          cpu_max: +cpuPeak.toFixed(1),
+          gpu: +gpu.toFixed(1),
+          gpu_max: +gpuPeak.toFixed(1),
+          ram: +ram.toFixed(1),
+          cpu_temp: Math.round(40 + cpu * 0.42 + rand() * 5),
+          gpu_temp: Math.round(36 + gpu * 0.40 + rand() * 4),
+          gpu_power: Math.round(28 + gpu * 2.4 + rand() * 12),
+          rx: +rx.toFixed(1),
+          tx: +tx.toFixed(1)
+        });
+      }
+      return pts;
+    }
+
+    const HOSTS = [
+      {
+        id: 'pc-main',
+        name: '书房主力 PC',
+        icon: 'desktop',
+        mode: 'agent',
+        state: 'online',
+        os: 'Windows 11 Pro 24H2',
+        hostname: 'STUDIO-RTX4080',
+        ip: '192.168.2.88',
+        mac: '74:56:3C:88:1A:2F',
+        agentVersion: 'v1.2.1-beta.37',
+        uptimeSec: 5 * 3600 + 18 * 60,
+        bootTime: '12-26 18:34',
+        cpuModel: 'AMD Ryzen 9 7950X · 16 核 32 线程',
+        gpuModel: 'NVIDIA GeForce RTX 4080 SUPER · 16 GB',
+        ramSpec: '64 GB DDR5 6000 MHz',
+        live: { cpu: 28.4, gpu: 44.2, ram: 56.8, ramUsed: 36.4, ramTotal: 64, cpuTemp: 55, gpuTemp: 51, gpuPower: 138, rx: 24.6, tx: 3.8 }
+      },
+      {
+        id: 'pve-core',
+        name: '主力 PVE 宿主机',
+        icon: 'server',
+        mode: 'probe',
+        state: 'online',
+        os: 'Proxmox VE 8.3',
+        hostname: 'pve-home-01',
+        ip: '192.168.2.10',
+        mac: 'A8:A1:59:44:B2:01',
+        probePort: 8006,
+        latencyMs: 2,
+        uptimeSec: 8 * 86400 + 20 * 3600 + 38 * 60,
+        bootTime: '12-18 03:12'
+      }
+    ];
+
+    HOSTS.forEach((h, i) => {
+      h.daily = generateYearDaily(202612 + i * 77, h.mode);
+      h.sessions = generateSessions(202612 + i * 77, h.mode, h.daily);
+    });
+
+    // ---------- Application State ----------
+    const state = {
+      hostId: 'pc-main',
+      viewTab: 'history',        // 'live' | 'history'
+      range: '30d',              // '7d' | '30d' | 'month' | 'year'
+      year: 2026,
+      month: 12,
+      selectedDate: TODAY,       // '' or 'YYYY-MM-DD'
+      showCompare: true,
+      showBootDots: true,
+      metricTab: 'compute',      // 'compute' | 'thermal' | 'network'
+      seriesVisible: { cpu: true, gpu: true, ram: true, cpu_temp: true, gpu_temp: true, gpu_power: true, rx: true, tx: true },
+      sessionFilter: 'all',      // 'all' | 'wol' | 'agent' | 'probe' | 'timeout'
+      sessionPage: 1,
+      expandedSessionId: '',
+      highlightedSessionId: '',
+      notifyPower: true
+    };
+
+    // ---------- Helpers ----------
+    function activeHost() {
+      return HOSTS.find(h => h.id === state.hostId) || HOSTS[0];
+    }
+
+    function fmtDuration(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      if (h >= 24) return `${Math.floor(h / 24)}天 ${String(h % 24).padStart(2, '0')}h`;
+      if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+      return `${m}m`;
+    }
+
+    function fmtHours(sec) {
+      return `${((sec || 0) / 3600).toFixed(1)}h`;
+    }
+
+    function weekDayCN(dow) {
+      return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][dow] || '';
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove('show'), 2400);
+    }
+
+    function showTooltip(e, html) {
+      const tt = document.getElementById('tooltip');
+      tt.innerHTML = html;
+      tt.classList.add('show');
+      const pad = 14;
+      const rect = tt.getBoundingClientRect();
+      let left = e.clientX + 16;
+      let top = e.clientY - 16;
+      if (left + rect.width > window.innerWidth - pad) left = e.clientX - rect.width - 16;
+      if (top + rect.height > window.innerHeight - pad) top = window.innerHeight - rect.height - pad;
+      if (top < pad) top = pad;
+      tt.style.left = `${left}px`;
+      tt.style.top = `${top}px`;
+    }
+
+    function hideTooltip() {
+      document.getElementById('tooltip').classList.remove('show');
+    }
+
+    function toggleTheme() {
+      const dark = document.body.classList.contains('theme-dark');
+      document.body.classList.toggle('theme-dark', !dark);
+      document.body.classList.toggle('theme-light', dark);
+      document.getElementById('theme-btn').textContent = dark ? '切换暗黑主题' : '切换亮色主题';
+    }
+
+    function setViewport(mode) {
+      const stage = document.getElementById('stage');
+      stage.classList.toggle('mobile-preview', mode === 'mobile');
+      document.getElementById('vp-desktop').classList.toggle('active', mode === 'desktop');
+      document.getElementById('vp-mobile').classList.toggle('active', mode === 'mobile');
+    }
+
+    function getRangeBars(host) {
+      const out = [];
+      if (state.range === '7d' || state.range === '30d') {
+        const days = state.range === '7d' ? 7 : 30;
+        const base = new Date(2026, 11, 26);
+        for (let i = days - 1; i >= 0; i--) {
+          const d = new Date(base);
+          d.setDate(base.getDate() - i);
+          const key = fmtDate(d);
+          const st = host.daily[key] || { date: key, dow: d.getDay(), online_seconds: 0, boot_count: 0, wol_boots: 0, avg_cpu: 0, avg_gpu: 0 };
+          out.push({ ...st, shortLabel: i === 0 ? '今日' : `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, dayNum: d.getDate() });
+        }
+      } else if (state.range === 'month') {
+        const days = new Date(state.year, state.month, 0).getDate();
+        for (let day = 1; day <= days; day++) {
+          const d = new Date(state.year, state.month - 1, day);
+          const key = fmtDate(d);
+          const st = host.daily[key] || { date: key, dow: d.getDay(), online_seconds: 0, boot_count: 0, wol_boots: 0, avg_cpu: 0, avg_gpu: 0 };
+          out.push({ ...st, shortLabel: String(day).padStart(2, '0'), dayNum: day });
+        }
+      } else {
+        // full year
+        for (const key of Object.keys(host.daily).sort()) {
+          out.push({ ...host.daily[key], shortLabel: key.slice(5) });
+        }
+      }
+      return out;
+    }
+
+    // ---------- Renderers ----------
+    function renderHostStrip() {
+      const strip = document.getElementById('host-strip');
+      strip.innerHTML = HOSTS.map(h => {
+        const todayStat = h.daily[TODAY];
+        const sub = h.mode === 'agent'
+          ? `CPU ${h.live.cpu}% · 今日 ${fmtDuration(todayStat.online_seconds)}`
+          : `探活 ${h.latencyMs}ms · 今日 ${fmtDuration(todayStat.online_seconds)}`;
+        return `
+          <button type="button" class="host-tab ${h.id === state.hostId ? 'active' : ''}" onclick="selectHost('${h.id}')">
+            <div class="host-tab-top">
+              <span class="host-tab-name">
+                <span class="dot dot-${h.state}"></span>
+                <span>${h.name}</span>
+              </span>
+              <span class="badge ${h.mode === 'agent' ? 'badge-ok' : 'badge-cyan'}">${h.mode === 'agent' ? '在线 · Agent' : '在线 · 探活'}</span>
+            </div>
+            <div class="host-tab-meta mono">
+              <span>${h.ip}</span>
+              <span>${sub}</span>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderHero() {
+      const h = activeHost();
+      const hero = document.getElementById('hero-card');
+      hero.innerHTML = `
+        <div class="hero-head">
+          <div class="hero-left">
+            <div class="host-icon-box ${h.state}">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                ${h.icon === 'desktop'
+                  ? '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>'
+                  : '<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>'}
+              </svg>
+            </div>
+            <div>
+              <div class="hero-title">
+                <h2>${h.name}</h2>
+                <span class="badge badge-ok">在线 · 连续 ${fmtDuration(h.uptimeSec)}</span>
+                <span class="badge badge-neutral">${h.mode === 'agent' ? 'Windows 小软件监控' : 'TCP 端口探活'}</span>
+              </div>
+              <div class="hero-specs mono">
+                <span>${h.os}</span>
+                <span>主机名 ${h.hostname}</span>
+                <span>IP ${h.ip}</span>
+                <span>MAC ${h.mac}</span>
+              </div>
+            </div>
+          </div>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary btn-sm" onclick="showToast('已向 ${h.mac} 发送 WOL 唤醒魔术包')">一键唤醒</button>
+            <button type="button" class="btn btn-sm" onclick="showToast('打开 Windows 小软件部署指引')">Windows 小软件</button>
+            <button type="button" class="btn btn-sm" onclick="showToast('编辑主机 ${h.name}')">编辑</button>
+          </div>
+        </div>
+        <div class="view-tabs-row">
+          <div class="segmented" role="tablist" aria-label="主机视图切换">
+            <button type="button" role="tab" class="seg-btn ${state.viewTab === 'live' ? 'active' : ''}" onclick="setViewTab('live')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              实时监控与概览
+            </button>
+            <button type="button" role="tab" class="seg-btn ${state.viewTab === 'history' ? 'active' : ''}" onclick="setViewTab('history')">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              历史数据分析
+              <span class="badge badge-brand" style="padding:0 6px;font-size:10px;background:rgba(255,255,255,0.16);color:inherit;border:none;">优化重点</span>
+            </button>
+          </div>
+          <span class="sec-sub mono">历史存储保留 5 年日汇总 · 180 天降采样负载 · 2,000 条开关机台账</span>
+        </div>
+      `;
+    }
+
+    function renderWorkspace() {
+      const ws = document.getElementById('workspace');
+      if (state.viewTab === 'live') {
+        ws.innerHTML = renderLiveOverview();
+        bindMetricSvgEvents();
+        return;
+      }
+      ws.innerHTML = renderHistoryWorkspace();
+      bindBarTooltipEvents();
+      bindHeatmapEvents();
+      bindMetricSvgEvents();
+    }
+
+    // ---------- Live Overview (Compact Preview) ----------
+    function renderLiveOverview() {
+      const h = activeHost();
+      const today = h.daily[TODAY];
+      const recent5 = h.sessions.slice(0, 5);
+      const hwHtml = h.mode === 'agent' ? `
+        <section class="card" style="display:grid;gap:14px;">
+          <div class="hw-grid">
+            <div class="hw-box">
+              <div class="hw-top"><span class="sec-sub">CPU 处理器</span><strong class="mono">${h.live.cpu}%</strong></div>
+              <div style="font-size:12.5px;font-weight:600;">${h.cpuModel}</div>
+              <div class="meter"><span style="width:${h.live.cpu}%"></span></div>
+              <div class="sec-sub mono">温度 ${h.live.cpuTemp} °C · 主频 5.2 GHz</div>
+            </div>
+            <div class="hw-box">
+              <div class="hw-top"><span class="sec-sub">GPU 显卡</span><strong class="mono">${h.live.gpu}%</strong></div>
+              <div style="font-size:12.5px;font-weight:600;">${h.gpuModel}</div>
+              <div class="meter"><span style="width:${h.live.gpu}%;background:linear-gradient(90deg,#f97316,#fb923c)"></span></div>
+              <div class="sec-sub mono">显存 6.8 / 16 GB · 温度 ${h.live.gpuTemp} °C · 功耗 ${h.live.gpuPower} W</div>
+            </div>
+            <div class="hw-box">
+              <div class="hw-top"><span class="sec-sub">内存 RAM</span><strong class="mono">${h.live.ram}%</strong></div>
+              <div style="font-size:12.5px;font-weight:600;" class="mono">${h.live.ramUsed} GB / ${h.live.ramTotal} GB</div>
+              <div class="meter"><span style="width:${h.live.ram}%;background:linear-gradient(90deg,#10b981,#34d399)"></span></div>
+              <div class="sec-sub mono">${h.ramSpec}</div>
+            </div>
+            <div class="hw-box">
+              <div class="hw-top"><span class="sec-sub">网络实时吞吐</span><strong class="mono">↓ ${h.live.rx} · ↑ ${h.live.tx} MB/s</strong></div>
+              <div class="sec-sub mono">C: 系统盘 312 / 931 GB (33.5%)</div>
+              <div class="meter"><span style="width:33.5%"></span></div>
+              <div class="sec-sub mono">D: 媒体数据 2.4 / 4.0 TB (60.0%)</div>
+            </div>
+          </div>
+          <div>
+            <div class="sec-head" style="margin-bottom:8px;">
+              <div class="sec-title">
+                <h3>实时负载曲线（近 1 小时 · 升级交互版）</h3>
+                <span class="badge badge-neutral mono">30s 采样</span>
+              </div>
+              <button type="button" class="btn btn-xs active-btn" onclick="setViewTab('history')">查看 24h / 7天 / 30天历史 →</button>
+            </div>
+            ${buildMetricChartHtml(h, true)}
+          </div>
+        </section>
+      ` : `
+        <div class="probe-banner">
+          <span>当前主机为无侵入 TCP 探活模式（端口 ${h.probePort} · 延迟 ${h.latencyMs}ms），在线时长与开关机历史已完整记录。</span>
+          <button type="button" class="btn btn-xs active-btn" onclick="setViewTab('history')">进入历史数据分析 →</button>
+        </div>
+      `;
+
+      return `
+        <section class="live-kpi-grid">
+          <div class="sum-card"><div class="sum-head"><span>当前连续开机</span><span class="mono">${h.mode === 'agent' ? 'Agent' : '探活'}</span></div><div class="sum-val mono" style="color:var(--ok)">${fmtDuration(h.uptimeSec)}</div><div class="sum-sub">启动于 ${h.bootTime}</div></div>
+          <div class="sum-card"><div class="sum-head"><span>今日在线时长</span><span class="mono">开机 ${today.boot_count} 次</span></div><div class="sum-val mono">${fmtDuration(today.online_seconds)}</div><div class="sum-sub">自动累计心跳与探活</div></div>
+          <div class="sum-card"><div class="sum-head"><span>近 7 天累计</span><span class="mono">点击查完整历史</span></div><div class="sum-val mono">61.4h</div><div class="sum-sub">日均 8.8h / 天</div></div>
+          <div class="sum-card"><div class="sum-head"><span>最近心跳</span><span class="mono">周期 30s</span></div><div class="sum-val mono">${h.mode === 'agent' ? '8s 前' : h.latencyMs + ' ms'}</div><div class="sum-sub">${h.mode === 'agent' ? '托盘自启运行正常' : h.ip + ':' + h.probePort}</div></div>
+        </section>
+        ${hwHtml}
+        <section class="card">
+          <div class="sec-head">
+            <div class="sec-title"><h3>最近开关机记录（预览）</h3><span class="badge badge-neutral">最近 5 条</span></div>
+            <button type="button" class="btn btn-xs active-btn" onclick="setViewTab('history')">展开全部历史台账与 24h 时段轨 →</button>
+          </div>
+          <div class="ledger">
+            ${recent5.map(s => `
+              <div class="ledger-item">
+                <div class="ledger-row" style="cursor:default;">
+                  <span class="dot ${s.running ? 'dot-online' : 'dot-offline'}"></span>
+                  <div>
+                    <div class="ledger-time mono">${s.started_at} → ${s.ended_at}</div>
+                    <div class="ledger-sub">${s.via}</div>
+                  </div>
+                  <span class="ledger-load mono">${s.avg_cpu ? `CPU 均 ${s.avg_cpu}% · 峰 ${s.max_cpu}%` : ''}</span>
+                  <span class="ledger-dur mono">${fmtDuration(s.duration_sec)}</span>
+                  <span></span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    // ---------- History Analytics Workspace ----------
+    function renderHistoryWorkspace() {
+      const h = activeHost();
+      const bars = getRangeBars(h);
+      const totalSec = bars.reduce((s, b) => s + b.online_seconds, 0);
+      const activeDays = bars.filter(b => b.online_seconds > 0).length;
+      const totalBoots = bars.reduce((s, b) => s + b.boot_count, 0);
+      const wolBoots = bars.reduce((s, b) => s + (b.wol_boots || 0), 0);
+      const avgSec = bars.length ? totalSec / bars.length : 0;
+      const avgHours = avgSec / 3600;
+      const wolPct = totalBoots ? Math.round((wolBoots / totalBoots) * 100) : 0;
+      const longestSess = h.sessions.reduce((best, s) => (s.duration_sec > (best?.duration_sec || 0) ? s : best), null);
+      const avgCpuAll = h.mode === 'agent'
+        ? (bars.filter(b => b.online_seconds > 0).reduce((s, b) => s + b.avg_cpu, 0) / Math.max(1, activeDays)).toFixed(1)
+        : '—';
+      const maxCpuAll = h.mode === 'agent'
+        ? Math.max(...bars.map(b => b.max_cpu || 0), 0).toFixed(1)
+        : '—';
+
+      const rangeTitle = state.range === '7d' ? '近 7 天'
+        : state.range === '30d' ? '近 30 天'
+        : state.range === 'month' ? `${state.year} 年 ${state.month} 月`
+        : `${state.year} 全年`;
+
+      // Range Bar
+      const rangeBarHtml = `
+        <section class="card range-bar">
+          <div class="range-left">
+            <div class="segmented" role="group" aria-label="历史时间粒度">
+              <button type="button" class="seg-btn ${state.range === '7d' ? 'active' : ''}" onclick="setRange('7d')">近 7 天</button>
+              <button type="button" class="seg-btn ${state.range === '30d' ? 'active' : ''}" onclick="setRange('30d')">近 30 天</button>
+              <button type="button" class="seg-btn ${state.range === 'month' ? 'active' : ''}" onclick="setRange('month')">按月浏览</button>
+              <button type="button" class="seg-btn ${state.range === 'year' ? 'active' : ''}" onclick="setRange('year')">全年热力图</button>
+            </div>
+            ${state.range === 'month' ? `
+              <div class="ym-ctrl">
+                <button type="button" class="btn btn-xs" style="border:0;background:transparent;" onclick="shiftMonth(-1)">‹</button>
+                <select onchange="setYear(this.value)" aria-label="年份">
+                  <option value="2025" ${state.year === 2025 ? 'selected' : ''}>2025年</option>
+                  <option value="2026" ${state.year === 2026 ? 'selected' : ''}>2026年</option>
+                </select>
+                <select onchange="setMonth(this.value)" aria-label="月份">
+                  ${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${state.month === i + 1 ? 'selected' : ''}>${i + 1}月</option>`).join('')}
+                </select>
+                <button type="button" class="btn btn-xs" style="border:0;background:transparent;" ${state.year === 2026 && state.month === 12 ? 'disabled' : ''} onclick="shiftMonth(1)">›</button>
+                <button type="button" class="btn btn-xs active-btn" onclick="goTodayMonth()">本月</button>
+              </div>
+            ` : ''}
+            ${state.range === 'year' ? `
+              <div class="ym-ctrl">
+                <select onchange="setYear(this.value)" aria-label="年份">
+                  <option value="2026" selected>2026 全年</option>
+                </select>
+              </div>
+            ` : ''}
+          </div>
+          <div class="range-right">
+            <label class="toggle-chip">
+              <input type="checkbox" ${state.showCompare ? 'checked' : ''} onchange="state.showCompare=this.checked;renderWorkspace()">
+              <span>显示周期环比</span>
+            </label>
+            <button type="button" class="btn btn-sm" onclick="exportCsvDemo()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              导出 CSV
+            </button>
+          </div>
+        </section>
+      `;
+
+      // Summary 5 KPIs
+      const summaryHtml = `
+        <section class="summary-grid" aria-label="周期统计摘要">
+          <div class="sum-card">
+            <div class="sum-head"><span>${rangeTitle}总在线</span>${state.showCompare ? '<span class="delta-up mono">↑ +11.4%</span>' : ''}</div>
+            <div class="sum-val mono">${fmtHours(totalSec)}</div>
+            <div class="sum-sub"><span>${activeDays} / ${bars.length} 天有开机</span><span class="mono">${Math.round((activeDays / Math.max(1, bars.length)) * 100)}% 活跃</span></div>
+          </div>
+          <div class="sum-card">
+            <div class="sum-head"><span>日均在线时长</span>${state.showCompare ? '<span class="delta-up mono">↑ +0.6h</span>' : ''}</div>
+            <div class="sum-val mono">${avgHours.toFixed(1)}h<span style="font-size:12px;color:var(--muted);font-weight:500;"> / 天</span></div>
+            <div class="sum-sub"><span>开机日均值</span><span class="mono">${(totalSec / 3600 / Math.max(1, activeDays)).toFixed(1)}h</span></div>
+          </div>
+          <div class="sum-card">
+            <div class="sum-head"><span>累计开机次数</span>${state.showCompare ? '<span class="delta-down mono">↓ -2 次</span>' : ''}</div>
+            <div class="sum-val mono">${totalBoots}<span style="font-size:12px;color:var(--muted);font-weight:500;"> 次</span></div>
+            <div class="sum-sub"><span>WOL 远程唤醒</span><span class="mono" style="color:var(--brand-light)">${wolBoots} 次 (${wolPct}%)</span></div>
+          </div>
+          <div class="sum-card">
+            <div class="sum-head"><span>最长单次运行</span><span class="mono">${longestSess ? longestSess.date.slice(5) : '—'}</span></div>
+            <div class="sum-val mono">${longestSess ? fmtDuration(longestSess.duration_sec) : '—'}</div>
+            <div class="sum-sub"><span>${longestSess ? longestSess.via.slice(0, 14) : '暂无会话'}</span></div>
+          </div>
+          <div class="sum-card">
+            <div class="sum-head"><span>${h.mode === 'agent' ? '周期计算负载' : '网络探活质量'}</span><span class="mono">${h.mode === 'agent' ? 'Agent' : 'TCP'}</span></div>
+            <div class="sum-val mono">${h.mode === 'agent' ? `${avgCpuAll}%` : `${h.latencyMs} ms`}</div>
+            <div class="sum-sub">${h.mode === 'agent' ? `<span>CPU 均值 · 峰值</span><span class="mono">${maxCpuAll}%</span>` : `<span>端口 ${h.probePort}</span><span class="mono">可用率 99.6%</span>`}</div>
+          </div>
+        </section>
+      `;
+
+      // Online Pattern Card (Bars or Year Heatmap)
+      const patternCardHtml = `
+        <section class="card">
+          <div class="sec-head">
+            <div class="sec-title">
+              <h3>${state.range === 'year' ? `${state.year} 全年在线热力图与月度分布` : `每日在线时长分布 · ${rangeTitle}`}</h3>
+              ${state.selectedDate
+                ? `<span class="badge badge-brand mono">已下钻：${state.selectedDate}</span>
+                   <button type="button" class="btn btn-xs" onclick="clearSelectedDate()">取消单日锁定</button>`
+                : `<span class="sec-sub">点击任意日期柱子或热力格，下方自动联动回放该日详情</span>`}
+            </div>
+            ${state.range !== 'year' ? `
+              <label class="toggle-chip" style="height:26px;font-size:11.5px;">
+                <input type="checkbox" ${state.showBootDots ? 'checked' : ''} onchange="state.showBootDots=this.checked;renderWorkspace()">
+                <span>显示开机次数微点</span>
+              </label>
+            ` : ''}
+          </div>
+          ${state.range === 'year' ? buildYearHeatmapHtml(h) : buildBarChartHtml(bars, avgHours)}
+        </section>
+      `;
+
+      // Metric Replay Card (Agent only; graceful notice for Probe)
+      const metricCardHtml = h.mode === 'agent' ? `
+        <section class="card">
+          <div class="sec-head">
+            <div class="sec-title">
+              <h3>硬件负载历史回放</h3>
+              <span class="badge badge-brand mono">${state.selectedDate ? `${state.selectedDate} 全天 (00:00–24:00)` : `${rangeTitle} 聚合走势`}</span>
+              <span class="badge badge-neutral mono">${state.selectedDate ? '5 分钟聚合 · 含峰值包络' : (state.range === '7d' ? '30 分钟聚合' : '2 小时聚合')}</span>
+            </div>
+            <div class="segmented" role="tablist" aria-label="硬件指标维度">
+              <button type="button" class="seg-btn ${state.metricTab === 'compute' ? 'active' : ''}" onclick="setMetricTab('compute')">计算负载</button>
+              <button type="button" class="seg-btn ${state.metricTab === 'thermal' ? 'active' : ''}" onclick="setMetricTab('thermal')">温度与功耗</button>
+              <button type="button" class="seg-btn ${state.metricTab === 'network' ? 'active' : ''}" onclick="setMetricTab('network')">网络吞吐</button>
+            </div>
+          </div>
+          ${buildMetricChartHtml(h, false)}
+        </section>
+      ` : `
+        <div class="probe-banner">
+          <span><strong>TCP 探活模式降级视图</strong>：该主机未安装 Windows 小软件，历史工作台已自动隐藏硬件负载曲线并保留完整的在线热力图、24 小时时段轨与开关机台账。</span>
+          <button type="button" class="btn btn-xs" onclick="selectHost('pc-main')">切回「书房主力 PC」体验硬件历史回放</button>
+        </div>
+      `;
+
+      // 24h Day Gantt + Filterable Paginated Sessions Ledger
+      const ledgerCardHtml = buildSessionsLedgerHtml(h);
+
+      return rangeBarHtml + summaryHtml + patternCardHtml + metricCardHtml + ledgerCardHtml;
+    }
+
+    function buildBarChartHtml(bars, avgHours) {
+      const maxH = Math.max(...bars.map(b => b.online_seconds / 3600), 1);
+      const scaleMax = maxH <= 2 ? 2 : maxH <= 4 ? 4 : maxH <= 8 ? 8 : maxH <= 12 ? 12 : maxH <= 16 ? 16 : 24;
+      const ticks = [`${scaleMax}h`, `${scaleMax / 2}h`, '0h'];
+      const avgBottomPct = Math.min(96, Math.max(4, (avgHours / scaleMax) * 100));
+
+      const cols = bars.map((b, idx) => {
+        const hrs = b.online_seconds / 3600;
+        const pct = hrs <= 0 ? 3 : Math.max(5, Math.min(100, (hrs / scaleMax) * 100));
+        const showLbl = bars.length <= 10 || idx === 0 || idx === bars.length - 1 || idx % 5 === 0;
+        const dots = state.showBootDots && b.boot_count > 0
+          ? `<span class="boot-dots">${Array.from({ length: Math.min(3, b.boot_count) }, () => '<span class="boot-dot"></span>').join('')}</span>`
+          : '<span class="boot-dots"></span>';
+        return `
+          <button type="button" class="bar-col ${state.selectedDate === b.date ? 'selected' : ''}"
+            data-date="${b.date}" data-dow="${b.dow}" data-sec="${b.online_seconds}" data-boots="${b.boot_count}"
+            data-wol="${b.wol_boots || 0}" data-cpu="${b.avg_cpu || 0}" data-gpu="${b.avg_gpu || 0}"
+            onclick="toggleSelectDate('${b.date}')">
+            <span class="bar-track">
+              ${dots}
+              <span class="bar-pill ${hrs <= 0 ? 'zero' : ''}" style="height:${pct.toFixed(1)}%"></span>
+            </span>
+            <span class="bar-lbl mono">${showLbl ? b.shortLabel : ''}</span>
+          </button>
+        `;
+      }).join('');
+
+      return `
+        <div class="bar-wrap">
+          <div class="y-axis mono">${ticks.map(t => `<span>${t}</span>`).join('')}</div>
+          <div class="bar-plot">
+            <div class="bar-grid"><span></span><span></span><span></span></div>
+            <div class="avg-line" style="bottom: calc(20px + (100% - 20px) * ${(avgBottomPct / 100).toFixed(3)})">
+              <span class="avg-tag mono">日均 ${avgHours.toFixed(1)}h</span>
+            </div>
+            <div class="bars-flex">${cols}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildYearHeatmapHtml(host) {
+      // Monthly mini summary
+      const monthlySec = Array(12).fill(0);
+      Object.values(host.daily).forEach(st => {
+        const m = Number(st.date.slice(5, 7)) - 1;
+        if (m >= 0 && m < 12) monthlySec[m] += st.online_seconds;
+      });
+      const maxM = Math.max(...monthlySec, 1);
+      const miniMonths = monthlySec.map((sec, i) => `
+        <button type="button" class="month-mini-btn" onclick="jumpToMonth(${i + 1})" title="点击进入 ${i + 1} 月柱状图详情">
+          <span class="month-mini-lbl">${i + 1}月</span>
+          <span class="month-mini-val mono">${Math.round(sec / 3600)}h</span>
+          <span class="month-mini-bar"><span style="width:${Math.round((sec / maxM) * 100)}%"></span></span>
+        </button>
+      `).join('');
+
+      // 52 weeks x 7 days
+      const jan1 = new Date(2026, 0, 1);
+      const startSunday = new Date(jan1);
+      startSunday.setDate(jan1.getDate() - jan1.getDay());
+
+      const monthHeaders = ['<span></span>'];
+      const cellsByRow = [[], [], [], [], [], [], []];
+      let lastMonth = -1;
+      for (let w = 0; w < 52; w++) {
+        const weekDate = new Date(startSunday);
+        weekDate.setDate(startSunday.getDate() + w * 7);
+        const m = weekDate.getMonth();
+        monthHeaders.push(`<span>${m !== lastMonth && weekDate.getFullYear() === 2026 ? (m + 1) + '月' : ''}</span>`);
+        if (weekDate.getFullYear() === 2026) lastMonth = m;
+        for (let r = 0; r < 7; r++) {
+          const d = new Date(startSunday);
+          d.setDate(startSunday.getDate() + w * 7 + r);
+          const key = fmtDate(d);
+          const st = host.daily[key];
+          if (!st || d.getFullYear() !== 2026) {
+            cellsByRow[r].push('<span style="width:14px;height:14px;"></span>');
+            continue;
+          }
+          const h = st.online_seconds / 3600;
+          const lvl = h <= 0 ? 0 : h < 2.5 ? 1 : h < 6 ? 2 : h < 11 ? 3 : 4;
+          cellsByRow[r].push(`
+            <button type="button" class="hm-cell hm-l${lvl} ${state.selectedDate === key ? 'selected' : ''}"
+              data-date="${key}" data-dow="${st.dow}" data-sec="${st.online_seconds}" data-boots="${st.boot_count}" data-wol="${st.wol_boots || 0}"
+              onclick="toggleSelectDate('${key}')" aria-label="${key} 在线 ${fmtDuration(st.online_seconds)}"></button>
+          `);
+        }
+      }
+
+      const dayLabels = ['日', '一', '二', '三', '四', '五', '六'];
+      const gridHtml = cellsByRow.map((row, r) =>
+        `<span class="hm-wday">${r % 2 === 1 ? dayLabels[r] : ''}</span>` + row.join('')
+      ).join('');
+
+      return `
+        <div class="year-wrap">
+          <div class="month-mini-grid">${miniMonths}</div>
+          <div class="heatmap-scroll">
+            <div class="heatmap-months">${monthHeaders.join('')}</div>
+            <div class="heatmap-grid">${gridHtml}</div>
+            <div class="heatmap-legend">
+              <span>提示：点击上方月份卡片可切入该月柱状图，点击任意热力格可下钻查看当日 24 小时时段轨</span>
+              <span class="legend-scale">
+                少
+                <span class="hm-cell hm-l0"></span>
+                <span class="hm-cell hm-l1"></span>
+                <span class="hm-cell hm-l2"></span>
+                <span class="hm-cell hm-l3"></span>
+                <span class="hm-cell hm-l4"></span>
+                多 (12h+)
+              </span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ---------- Interactive SVG Metric Chart ----------
+    let currentMetricPts = [];
+    let currentMetricSeries = [];
+
+    function getSeriesMeta() {
+      if (state.metricTab === 'thermal') {
+        return {
+          unit: '',
+          maxVal: 120,
+          yTicks: ['100', '50', '0'],
+          series: [
+            { key: 'cpu_temp', label: 'CPU 温度', unit: '°C', color: '#6366f1', scale: 1 },
+            { key: 'gpu_temp', label: 'GPU 温度', unit: '°C', color: '#f97316', scale: 1 },
+            { key: 'gpu_power', label: 'GPU 功耗', unit: 'W', color: '#10b981', scale: 0.35 }
+          ]
+        };
+      }
+      if (state.metricTab === 'network') {
+        return {
+          unit: 'MB/s',
+          maxVal: 120,
+          yTicks: ['120 MB/s', '60 MB/s', '0'],
+          series: [
+            { key: 'rx', label: '下行速率', unit: ' MB/s', color: '#06b6d4', scale: 1 },
+            { key: 'tx', label: '上行速率', unit: ' MB/s', color: '#a855f7', scale: 1 }
+          ]
+        };
+      }
+      return {
+        unit: '%',
+        maxVal: 100,
+        yTicks: ['100%', '50%', '0%'],
+        series: [
+          { key: 'cpu', peakKey: 'cpu_max', label: 'CPU', unit: '%', color: '#6366f1', scale: 1 },
+          { key: 'gpu', peakKey: 'gpu_max', label: 'GPU', unit: '%', color: '#f97316', scale: 1 },
+          { key: 'ram', label: '内存', unit: '%', color: '#10b981', scale: 1 }
+        ]
+      };
+    }
+
+    function buildMetricChartHtml(host, isLive) {
+      const meta = getSeriesMeta();
+      const daySess = state.selectedDate ? host.sessions.filter(s => s.date === state.selectedDate) : null;
+      const seed = (state.selectedDate ? Number(state.selectedDate.replace(/-/g, '')) : 202612) + (isLive ? 7 : 0);
+      const count = isLive ? 48 : (state.selectedDate ? 48 : 42);
+      const pts = generateMetricsPoints(
+        seed,
+        count,
+        (i, n) => {
+          if (isLive) {
+            const minAgo = Math.round(((n - 1 - i) / (n - 1)) * 60);
+            return minAgo === 0 ? '现在' : `-${minAgo}m`;
+          }
+          if (state.selectedDate) {
+            const mins = Math.round((i / (n - 1)) * 1440);
+            return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+          }
+          return `${state.range === '7d' ? 'D' : '#'}${i + 1}`;
+        },
+        !isLive && state.selectedDate && daySess?.length ? daySess : null
+      );
+      currentMetricPts = pts;
+      currentMetricSeries = meta.series;
+
+      const W = 820, H = 210, padL = 44, padR = 14, padT = 14, padB = 26;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const xOf = i => padL + (i / Math.max(1, pts.length - 1)) * plotW;
+      const yOf = val => padT + plotH - (Math.min(meta.maxVal, Math.max(0, val)) / meta.maxVal) * plotH;
+
+      // Offline spans
+      const offlineRects = [];
+      let gapStart = -1;
+      pts.forEach((p, i) => {
+        if (!p.online && gapStart === -1) gapStart = i;
+        if ((p.online || i === pts.length - 1) && gapStart !== -1) {
+          const endIdx = p.online ? i - 1 : i;
+          const x1 = xOf(gapStart);
+          const x2 = xOf(endIdx);
+          offlineRects.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(8, x2 - x1).toFixed(1)}" height="${plotH}" fill="url(#offline-pat)" rx="3"/>`);
+          gapStart = -1;
+        }
+      });
+
+      // Series paths (split across offline gaps)
+      const paths = [];
+      meta.series.forEach(s => {
+        if (!state.seriesVisible[s.key]) return;
+        let segs = [];
+        let cur = [];
+        pts.forEach((p, i) => {
+          if (p.online) cur.push({ i, v: p[s.key] * s.scale, peak: s.peakKey ? p[s.peakKey] * s.scale : null });
+          else if (cur.length) { segs.push(cur); cur = []; }
+        });
+        if (cur.length) segs.push(cur);
+
+        segs.forEach(seg => {
+          if (seg.length < 2) return;
+          // Peak envelope area if available
+          if (s.peakKey && !isLive) {
+            const top = seg.map(pt => `${xOf(pt.i).toFixed(1)},${yOf(pt.peak).toFixed(1)}`).join(' L ');
+            const bot = [...seg].reverse().map(pt => `${xOf(pt.i).toFixed(1)},${yOf(pt.v).toFixed(1)}`).join(' L ');
+            paths.push(`<path d="M ${top} L ${bot} Z" fill="${s.color}" opacity="0.14"/>`);
+          }
+          const dLine = seg.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${xOf(pt.i).toFixed(1)} ${yOf(pt.v).toFixed(1)}`).join(' ');
+          paths.push(`<path d="${dLine}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`);
+        });
+      });
+
+      // X axis ticks
+      const xLabels = [0, 0.25, 0.5, 0.75, 1].map(r => {
+        const idx = Math.round(r * (pts.length - 1));
+        return `<text x="${xOf(idx).toFixed(1)}" y="${H - 6}" text-anchor="${r === 0 ? 'start' : r === 1 ? 'end' : 'middle'}" fill="var(--muted)" font-size="10.5" font-family="var(--mono)">${pts[idx]?.label || ''}</text>`;
+      }).join('');
+
+      // Y axis grid & labels
+      const yLines = [0, 0.5, 1].map((r, i) => {
+        const y = padT + r * plotH;
+        return `
+          <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--line)" stroke-dasharray="4 4"/>
+          <text x="${padL - 8}" y="${y + 3.5}" text-anchor="end" fill="var(--muted)" font-size="10.5" font-family="var(--mono)">${meta.yTicks[i]}</text>
+        `;
+      }).join('');
+
+      // Legend pills & stats summary
+      const onlinePts = pts.filter(p => p.online);
+      const pillsHtml = meta.series.map(s => `
+        <button type="button" class="series-pill ${state.seriesVisible[s.key] ? '' : 'off'}" onclick="toggleSeries('${s.key}')">
+          <span class="tt-dot" style="background:${s.color}"></span>
+          <span>${s.label}</span>
+        </button>
+      `).join('');
+
+      const statsHtml = meta.series.filter(s => state.seriesVisible[s.key]).map(s => {
+        const vals = onlinePts.map(p => p[s.key]);
+        const avg = vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : '0';
+        const max = vals.length ? Math.max(...vals).toFixed(1) : '0';
+        const min = vals.length ? Math.min(...vals).toFixed(1) : '0';
+        return `
+          <div class="stat-chip mono">
+            <span class="tt-dot" style="background:${s.color}"></span>
+            <span>${s.label}</span>
+            <span>均 <strong>${avg}${s.unit}</strong></span>
+            <span>峰 <strong>${max}${s.unit}</strong></span>
+            <span>低 <strong>${min}${s.unit}</strong></span>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="metric-controls">
+          <div class="series-pills">${pillsHtml}</div>
+          <span class="sec-sub">斜纹区域代表离线/关机断层 · 悬停图表可精准读数</span>
+        </div>
+        <div class="svg-chart-shell">
+          <svg id="metric-svg" class="svg-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="硬件历史负载曲线">
+            <defs>
+              <pattern id="offline-pat" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(148,163,184,0.22)" stroke-width="2"/>
+              </pattern>
+            </defs>
+            ${yLines}
+            ${offlineRects.join('')}
+            ${paths.join('')}
+            ${xLabels}
+            <line id="crosshair-line" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="var(--brand-light)" stroke-width="1.2" stroke-dasharray="3 3" style="display:none"/>
+            <g id="crosshair-dots"></g>
+          </svg>
+        </div>
+        <div class="metric-stats-row">${statsHtml}</div>
+      `;
+    }
+
+    // ---------- 24h Day Gantt + Paginated Sessions Ledger ----------
+    function buildSessionsLedgerHtml(host) {
+      const targetDay = state.selectedDate || TODAY;
+      const daySessions = host.sessions.filter(s => s.date === targetDay);
+      const dayStat = host.daily[targetDay] || { online_seconds: 0, boot_count: 0 };
+
+      const ganttSegs = daySessions.map(s => {
+        const left = (s.start_min / 1440) * 100;
+        const width = Math.max(1.5, ((s.end_min - s.start_min) / 1440) * 100);
+        return `
+          <div class="gantt-seg ${s.source === 'wol' ? 'wol' : ''} ${state.highlightedSessionId === s.id ? 'hl' : ''}"
+            style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%;"
+            onmouseenter="highlightSession('${s.id}')"
+            onmouseleave="highlightSession('')"
+            onclick="toggleExpandSession('${s.id}')"
+            title="${s.started_at} → ${s.ended_at} (${fmtDuration(s.duration_sec)})">
+            <span>${s.clipped_start ? '← 前日' : ''}</span>
+            <span>${width > 12 ? fmtDuration(s.duration_sec) : ''}</span>
+          </div>
+        `;
+      }).join('');
+
+      // Filtered sessions
+      let list = host.sessions;
+      if (state.selectedDate) list = list.filter(s => s.date === state.selectedDate);
+      if (state.sessionFilter !== 'all') list = list.filter(s => s.source === state.sessionFilter);
+
+      const pageSize = 6;
+      const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+      if (state.sessionPage > totalPages) state.sessionPage = 1;
+      const pageItems = list.slice((state.sessionPage - 1) * pageSize, state.sessionPage * pageSize);
+
+      const filters = [
+        { id: 'all', label: '全部记录' },
+        { id: 'wol', label: 'WOL 唤醒' },
+        { id: 'agent', label: 'Agent 自启' },
+        { id: 'probe', label: 'TCP 探活' },
+        { id: 'timeout', label: '超时离线' }
+      ];
+
+      return `
+        <section class="card">
+          <div class="sec-head">
+            <div class="sec-title">
+              <h3>开关机历史台账与 24 小时时段分布</h3>
+              <span class="badge ${state.selectedDate ? 'badge-brand' : 'badge-neutral'} mono">
+                ${state.selectedDate ? `${state.selectedDate} 当日 (${list.length} 条)` : `共 ${list.length} 条记录`}
+              </span>
+            </div>
+            ${state.selectedDate ? `<button type="button" class="btn btn-xs" onclick="clearSelectedDate()">查看全部日期</button>` : ''}
+          </div>
+
+          <!-- 24h Day Gantt Strip -->
+          <div class="gantt-box">
+            <div class="gantt-head">
+              <strong class="mono">${targetDay}${targetDay === TODAY ? '（今日）' : ''} · 24 小时在线时段轨</strong>
+              <span class="sec-sub mono">累计在线 <strong>${fmtDuration(dayStat.online_seconds)}</strong> · 开机 <strong>${dayStat.boot_count}</strong> 次（点击色块展开下方详情）</span>
+            </div>
+            <div class="gantt-track">${ganttSegs || '<div style="display:grid;place-items:center;height:100%;font-size:11px;color:var(--muted);">当日无在线记录</div>'}</div>
+            <div class="gantt-ticks mono"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+            <div class="gantt-legend">
+              <span><i class="lg-swatch" style="background:linear-gradient(90deg,#6366f1,#06b6d4)"></i>WOL 远程唤醒</span>
+              <span><i class="lg-swatch" style="background:linear-gradient(90deg,#10b981,#06b6d4)"></i>常规开机 / 探活在线</span>
+              <span><i class="lg-swatch" style="background:rgba(148,163,184,0.22)"></i>关机 / 离线时段</span>
+            </div>
+          </div>
+
+          <!-- Source Filters -->
+          <div class="filter-row">
+            <div class="pill-group" role="group" aria-label="来源筛选">
+              ${filters.map(f => `<button type="button" class="filter-pill ${state.sessionFilter === f.id ? 'active' : ''}" onclick="setSessionFilter('${f.id}')">${f.label}</button>`).join('')}
+            </div>
+            <span class="sec-sub">点击任意记录行可展开该次开机的负载快照</span>
+          </div>
+
+          <!-- Ledger Rows -->
+          <div class="ledger">
+            ${pageItems.length ? pageItems.map(s => {
+              const badgeCls = s.source === 'wol' ? 'badge-brand' : s.source === 'timeout' ? 'badge-warn' : 'badge-ok';
+              const badgeTxt = s.source === 'wol' ? 'WOL 唤醒' : s.source === 'timeout' ? '超时离线' : s.source === 'probe' ? 'TCP 探活' : 'Agent 自启';
+              const expanded = state.expandedSessionId === s.id;
+              return `
+                <div class="ledger-item ${state.highlightedSessionId === s.id ? 'hl' : ''}">
+                  <button type="button" class="ledger-row" onclick="toggleExpandSession('${s.id}')">
+                    <span class="dot ${s.running ? 'dot-online' : 'dot-offline'}"></span>
+                    <div>
+                      <div class="ledger-time mono">${s.started_at} → ${s.ended_at}</div>
+                      <div class="ledger-sub">
+                        <span class="badge ${badgeCls}">${badgeTxt}</span>
+                        <span>${s.via}</span>
+                      </div>
+                    </div>
+                    <span class="ledger-load mono">${s.avg_cpu ? `CPU 均 ${s.avg_cpu}% · 峰 ${s.max_cpu}%` : '无硬件采样'}</span>
+                    <span class="ledger-dur mono">${fmtDuration(s.duration_sec)}</span>
+                    <span class="ledger-chevron" style="color:var(--muted);font-size:12px;">${expanded ? '▴' : '▾'}</span>
+                  </button>
+                  ${expanded ? `
+                    <div class="ledger-detail mono">
+                      <div class="ld-kv"><span class="ld-k">本次平均 / 峰值 CPU</span><span class="ld-v">${s.avg_cpu ? `${s.avg_cpu}% / ${s.max_cpu}%` : '—'}</span></div>
+                      <div class="ld-kv"><span class="ld-k">本次 GPU 峰值占用</span><span class="ld-v">${s.max_gpu ? `${s.max_gpu}%` : '—'}</span></div>
+                      <div class="ld-kv"><span class="ld-k">最高硬件温度</span><span class="ld-v">${s.max_temp ? `${s.max_temp} °C` : '—'}</span></div>
+                      <div class="ld-kv"><span class="ld-k">期间估算流量</span><span class="ld-v">${s.net_gb ? `${s.net_gb} GB` : '—'}</span></div>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('') : `<div style="padding:20px;text-align:center;color:var(--muted);font-size:12.5px;">当前筛选条件下暂无开关机记录</div>`}
+          </div>
+
+          <!-- Pagination & Power Notify -->
+          <div class="pager">
+            <span class="mono">第 ${state.sessionPage} / ${totalPages} 页 · 显示 ${pageItems.length} / ${list.length} 条</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-xs" ${state.sessionPage <= 1 ? 'disabled' : ''} onclick="setSessionPage(${state.sessionPage - 1})">上一页</button>
+              <button type="button" class="btn btn-xs" ${state.sessionPage >= totalPages ? 'disabled' : ''} onclick="setSessionPage(${state.sessionPage + 1})">下一页</button>
+            </div>
+          </div>
+
+          <label class="toggle-chip" style="margin-top:14px;width:100%;height:auto;padding:10px 13px;justify-content:space-between;">
+            <span>开机 / 关机离线时推送告警通知</span>
+            <input type="checkbox" ${state.notifyPower ? 'checked' : ''} onchange="state.notifyPower=this.checked;showToast(this.checked?'已开启开关机告警推送':'已关闭开关机告警推送')">
+          </label>
+        </section>
+      `;
+    }
+
+    // ---------- Interactive Event Bindings ----------
+    function bindBarTooltipEvents() {
+      document.querySelectorAll('.bar-col').forEach(el => {
+        el.addEventListener('mousemove', e => {
+          const d = el.dataset;
+          const sec = Number(d.sec || 0);
+          showTooltip(e, `
+            <div class="tt-title mono"><span>${d.date}</span><span>${weekDayCN(Number(d.dow))}</span></div>
+            <div class="tt-row"><span class="tt-key"><i class="tt-dot" style="background:var(--brand)"></i>在线时长</span><strong class="mono">${fmtDuration(sec)}</strong></div>
+            <div class="tt-row"><span class="tt-key"><i class="tt-dot" style="background:var(--brand-cyan)"></i>开机次数</span><strong class="mono">${d.boots} 次${Number(d.wol) ? ` (WOL ${d.wol})` : ''}</strong></div>
+            ${Number(d.cpu) ? `<div class="tt-row"><span class="tt-key"><i class="tt-dot" style="background:var(--orange)"></i>均 CPU / GPU</span><strong class="mono">${d.cpu}% / ${d.gpu}%</strong></div>` : ''}
+            <div class="tt-hint">点击下钻查看当日 24h 时段与负载</div>
+          `);
+        });
+        el.addEventListener('mouseleave', hideTooltip);
+      });
+    }
+
+    function bindHeatmapEvents() {
+      document.querySelectorAll('.hm-cell[data-date]').forEach(el => {
+        el.addEventListener('mousemove', e => {
+          const d = el.dataset;
+          showTooltip(e, `
+            <div class="tt-title mono"><span>${d.date}</span><span>${weekDayCN(Number(d.dow))}</span></div>
+            <div class="tt-row"><span class="tt-key">在线时长</span><strong class="mono">${fmtDuration(Number(d.sec || 0))}</strong></div>
+            <div class="tt-row"><span class="tt-key">开机次数</span><strong class="mono">${d.boots} 次</strong></div>
+            <div class="tt-hint">点击锁定当日详情</div>
+          `);
+        });
+        el.addEventListener('mouseleave', hideTooltip);
+      });
+    }
+
+    function bindMetricSvgEvents() {
+      const svg = document.getElementById('metric-svg');
+      if (!svg || !currentMetricPts.length) return;
+      const crossLine = document.getElementById('crosshair-line');
+      const dotsGroup = document.getElementById('crosshair-dots');
+      const meta = getSeriesMeta();
+      const W = 820, H = 210, padL = 44, padR = 14, padT = 14, padB = 26;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+
+      svg.addEventListener('mousemove', e => {
+        const rect = svg.getBoundingClientRect();
+        const relX = ((e.clientX - rect.left) / rect.width) * W;
+        const clamped = Math.max(padL, Math.min(W - padR, relX));
+        const ratio = (clamped - padL) / plotW;
+        const idx = Math.round(ratio * (currentMetricPts.length - 1));
+        const pt = currentMetricPts[idx];
+        if (!pt) return;
+
+        const x = padL + (idx / Math.max(1, currentMetricPts.length - 1)) * plotW;
+        crossLine.setAttribute('x1', x.toFixed(1));
+        crossLine.setAttribute('x2', x.toFixed(1));
+        crossLine.style.display = 'block';
+
+        if (!pt.online) {
+          dotsGroup.innerHTML = '';
+          showTooltip(e, `
+            <div class="tt-title mono"><span>${pt.label}</span><span class="badge badge-warn">离线时段</span></div>
+            <div class="tt-row"><span class="tt-key">状态</span><span>主机已关机或未上报</span></div>
+          `);
+          return;
+        }
+
+        const dots = [];
+        const rows = [];
+        currentMetricSeries.forEach(s => {
+          if (!state.seriesVisible[s.key]) return;
+          const y = padT + plotH - (Math.min(meta.maxVal, Math.max(0, pt[s.key] * s.scale)) / meta.maxVal) * plotH;
+          dots.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="${s.color}" stroke="#fff" stroke-width="1.5"/>`);
+          const peakTxt = s.peakKey && pt[s.peakKey] ? ` <span style="color:var(--muted);font-weight:400;">(峰 ${pt[s.peakKey]}${s.unit})</span>` : '';
+          rows.push(`<div class="tt-row"><span class="tt-key"><i class="tt-dot" style="background:${s.color}"></i>${s.label}</span><strong class="mono">${pt[s.key]}${s.unit}${peakTxt}</strong></div>`);
+        });
+        dotsGroup.innerHTML = dots.join('');
+        showTooltip(e, `<div class="tt-title mono"><span>${state.selectedDate || '近期'} · ${pt.label}</span></div>${rows.join('')}`);
+      });
+
+      svg.addEventListener('mouseleave', () => {
+        crossLine.style.display = 'none';
+        dotsGroup.innerHTML = '';
+        hideTooltip();
+      });
+    }
+
+    // ---------- Actions ----------
+    function selectHost(id) {
+      state.hostId = id;
+      state.sessionPage = 1;
+      state.expandedSessionId = '';
+      renderAll();
+    }
+    function setViewTab(tab) { state.viewTab = tab; renderHero(); renderWorkspace(); }
+    function setRange(r) {
+      state.range = r;
+      if (r === 'year') state.selectedDate = '';
+      state.sessionPage = 1;
+      renderWorkspace();
+    }
+    function setYear(y) { state.year = Number(y); state.selectedDate = ''; renderWorkspace(); }
+    function setMonth(m) { state.month = Number(m); state.selectedDate = ''; renderWorkspace(); }
+    function shiftMonth(delta) {
+      let m = state.month + delta, y = state.year;
+      if (m < 1) { m = 12; y--; }
+      if (m > 12) { m = 1; y++; }
+      state.year = y; state.month = m; state.selectedDate = '';
+      renderWorkspace();
+    }
+    function goTodayMonth() { state.year = 2026; state.month = 12; state.selectedDate = TODAY; renderWorkspace(); }
+    function jumpToMonth(m) { state.range = 'month'; state.month = m; state.selectedDate = ''; renderWorkspace(); showToast(`已切换至 ${state.year} 年 ${m} 月详细柱状图`); }
+    function toggleSelectDate(date) {
+      state.selectedDate = state.selectedDate === date ? '' : date;
+      state.sessionPage = 1;
+      hideTooltip();
+      renderWorkspace();
+    }
+    function clearSelectedDate() { state.selectedDate = ''; state.sessionPage = 1; renderWorkspace(); }
+    function setMetricTab(t) { state.metricTab = t; renderWorkspace(); }
+    function toggleSeries(k) { state.seriesVisible[k] = !state.seriesVisible[k]; renderWorkspace(); }
+    function setSessionFilter(f) { state.sessionFilter = f; state.sessionPage = 1; renderWorkspace(); }
+    function setSessionPage(p) { state.sessionPage = p; renderWorkspace(); }
+    function toggleExpandSession(id) { state.expandedSessionId = state.expandedSessionId === id ? '' : id; renderWorkspace(); }
+    function highlightSession(id) {
+      state.highlightedSessionId = id;
+      document.querySelectorAll('.gantt-seg').forEach(el => el.classList.remove('hl'));
+    }
+    function exportCsvDemo() {
+      const h = activeHost();
+      showToast(`已生成 ${h.name}_${state.range}_history.csv（演示）`);
+    }
+
+    function renderAll() {
+      renderHostStrip();
+      renderHero();
+      renderWorkspace();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>

@@ -18,11 +18,14 @@ import (
 )
 
 const (
-	hostMonitorHistoryFile = "host-monitor-history.json"
-	hostMonitorMaxSamples  = 120
-	hostMonitorMaxSessions = 500
-	hostMonitorDailyDays   = 365 * 5
-	hostMonitorFlushGap    = 30 * time.Second
+	hostMonitorHistoryFile  = "host-monitor-history.json"
+	hostMonitorMaxSamples   = 360
+	hostMonitorMaxSessions  = 2000
+	hostMonitorDailyDays    = 365 * 5
+	hostMonitorFlushGap     = 30 * time.Second
+	hostMonitorMaxBuckets5m = 7 * 24 * 12   // 7 days @ 5m
+	hostMonitorMaxBuckets30 = 30 * 24 * 2   // 30 days @ 30m
+	hostMonitorMaxBuckets2h = 180 * 12      // 180 days @ 2h
 )
 
 type HostCPUStats struct {
@@ -64,26 +67,59 @@ type HostNetStats struct {
 }
 
 type HostMetricSample struct {
-	TS     time.Time `json:"ts"`
-	CPU    float64   `json:"cpu"`
-	GPU    float64   `json:"gpu"`
-	RAM    float64   `json:"ram"`
-	RxMBps float64   `json:"rx_mbps"`
-	TxMBps float64   `json:"tx_mbps"`
+	TS        time.Time `json:"ts"`
+	CPU       float64   `json:"cpu"`
+	GPU       float64   `json:"gpu"`
+	RAM       float64   `json:"ram"`
+	CPUTempC  float64   `json:"cpu_temp_c,omitempty"`
+	GPUTempC  float64   `json:"gpu_temp_c,omitempty"`
+	GPUPowerW float64   `json:"gpu_power_w,omitempty"`
+	RxMBps    float64   `json:"rx_mbps"`
+	TxMBps    float64   `json:"tx_mbps"`
+}
+
+type HostMetricBucket struct {
+	TS        time.Time `json:"ts"`
+	Count     int       `json:"count"`
+	CPU       float64   `json:"cpu"`
+	CPUMax    float64   `json:"cpu_max"`
+	GPU       float64   `json:"gpu"`
+	GPUMax    float64   `json:"gpu_max"`
+	RAM       float64   `json:"ram"`
+	RAMMax    float64   `json:"ram_max"`
+	CPUTempC  float64   `json:"cpu_temp_c,omitempty"`
+	GPUTempC  float64   `json:"gpu_temp_c,omitempty"`
+	GPUPowerW float64   `json:"gpu_power_w,omitempty"`
+	RxMBps    float64   `json:"rx_mbps"`
+	TxMBps    float64   `json:"tx_mbps"`
 }
 
 type HostPowerSession struct {
+	ID          string    `json:"id,omitempty"`
 	StartedAt   time.Time `json:"started_at"`
 	EndedAt     time.Time `json:"ended_at,omitempty"`
 	DurationSec int64     `json:"duration_sec"`
+	Source      string    `json:"source,omitempty"` // wol | agent | probe | timeout
 	Via         string    `json:"via"`
 	Running     bool      `json:"running"`
+	SampleCnt   int       `json:"sample_cnt,omitempty"`
+	AvgCPU      float64   `json:"avg_cpu,omitempty"`
+	MaxCPU      float64   `json:"max_cpu,omitempty"`
+	MaxGPU      float64   `json:"max_gpu,omitempty"`
+	MaxTempC    float64   `json:"max_temp_c,omitempty"`
+	EstNetGB    float64   `json:"est_net_gb,omitempty"`
 }
 
 type HostDailyStat struct {
-	Date          string `json:"date"`
-	OnlineSeconds int64  `json:"online_seconds"`
-	BootCount     int    `json:"boot_count"`
+	Date          string  `json:"date"`
+	OnlineSeconds int64   `json:"online_seconds"`
+	BootCount     int     `json:"boot_count"`
+	WOLBoots      int     `json:"wol_boots,omitempty"`
+	CPUSum        float64 `json:"cpu_sum,omitempty"`
+	GPUSum        float64 `json:"gpu_sum,omitempty"`
+	MetricCnt     int     `json:"metric_cnt,omitempty"`
+	MaxCPU        float64 `json:"max_cpu,omitempty"`
+	MaxGPU        float64 `json:"max_gpu,omitempty"`
 }
 
 type HostAgentReport struct {
@@ -121,6 +157,9 @@ type hostMonitorRecord struct {
 	Disks          []HostDiskStats          `json:"disks,omitempty"`
 	Net            HostNetStats             `json:"net"`
 	Samples        []HostMetricSample       `json:"samples,omitempty"`
+	Buckets5m      []HostMetricBucket       `json:"buckets_5m,omitempty"`
+	Buckets30m     []HostMetricBucket       `json:"buckets_30m,omitempty"`
+	Buckets2h      []HostMetricBucket       `json:"buckets_2h,omitempty"`
 	Sessions       []HostPowerSession       `json:"sessions,omitempty"`
 	Daily          map[string]HostDailyStat `json:"daily,omitempty"`
 }
@@ -213,7 +252,7 @@ func (m *hostMonitorStore) loadLocked() {
 	}
 	defer f.Close()
 	var saved map[string]*hostMonitorRecord
-	if json.NewDecoder(io.LimitReader(f, 4<<20)).Decode(&saved) == nil && saved != nil {
+	if json.NewDecoder(io.LimitReader(f, 24<<20)).Decode(&saved) == nil && saved != nil {
 		for k, rec := range saved {
 			if rec == nil {
 				continue
@@ -322,7 +361,7 @@ func clampPercent(v float64) float64 {
 	return v
 }
 
-func addDailyOnlineSecondsLocked(rec *hostMonitorRecord, now time.Time, deltaSec int64, newBoot bool) {
+func addDailyOnlineSecondsLocked(rec *hostMonitorRecord, now time.Time, deltaSec int64, newBoot bool, isWOL bool) {
 	dayKey := now.Local().Format("2006-01-02")
 	stat := rec.Daily[dayKey]
 	stat.Date = dayKey
@@ -334,6 +373,9 @@ func addDailyOnlineSecondsLocked(rec *hostMonitorRecord, now time.Time, deltaSec
 	}
 	if newBoot {
 		stat.BootCount++
+		if isWOL {
+			stat.WOLBoots++
+		}
 	}
 	rec.Daily[dayKey] = stat
 	pruneHostDailyLocked(rec, now)
@@ -354,6 +396,9 @@ func (m *hostMonitorStore) reconcileTimeoutsLocked(devices []WOLDevice, now time
 				endedAt := rec.LastSeen
 				rec.Sessions[0].Running = false
 				rec.Sessions[0].EndedAt = endedAt
+				if rec.Sessions[0].Source == "" || rec.Sessions[0].Source == "agent" {
+					rec.Sessions[0].Source = "timeout"
+				}
 				if dur := int64(endedAt.Sub(rec.Sessions[0].StartedAt).Seconds()); dur > rec.Sessions[0].DurationSec {
 					rec.Sessions[0].DurationSec = dur
 				}
@@ -385,7 +430,7 @@ func (m *hostMonitorStore) RecordAgentOffline(dev WOLDevice, now time.Time) bool
 		if delta > maxDelta {
 			delta = maxDelta
 		}
-		addDailyOnlineSecondsLocked(rec, now, int64(delta.Seconds()), false)
+		addDailyOnlineSecondsLocked(rec, now, int64(delta.Seconds()), false, false)
 	}
 	if len(rec.Sessions) > 0 && rec.Sessions[0].Running {
 		rec.Sessions[0].Running = false
@@ -450,6 +495,7 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 		}
 	}
 
+	isWOLBoot := false
 	if newBoot {
 		var sessionStart time.Time
 		var dur int64
@@ -469,9 +515,16 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 			}
 			via = resolveWakeAttribution(dev, bootAt)
 		}
+		src := "agent"
+		if strings.Contains(via, "WOL") {
+			src = "wol"
+			isWOLBoot = true
+		}
 		session := HostPowerSession{
+			ID:          "sess-" + rand.Text(),
 			StartedAt:   sessionStart,
 			DurationSec: dur,
+			Source:      src,
 			Via:         via,
 			Running:     true,
 		}
@@ -486,7 +539,7 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 		}
 	}
 
-	addDailyOnlineSecondsLocked(rec, now, deltaSec, newBoot)
+	addDailyOnlineSecondsLocked(rec, now, deltaSec, newBoot, isWOLBoot)
 
 	ramUsage := clampPercent(rep.RAM.Usage)
 	if ramUsage == 0 && rep.RAM.TotalGB > 0 && rep.RAM.UsedGB > 0 {
@@ -529,17 +582,21 @@ func (m *hostMonitorStore) RecordAgentReport(dev WOLDevice, rep HostAgentReport,
 	rec.Net = rep.Net
 
 	sample := HostMetricSample{
-		TS:     now,
-		CPU:    rep.CPU.Usage,
-		GPU:    rep.GPU.Usage,
-		RAM:    rep.RAM.Usage,
-		RxMBps: rep.Net.RxMBps,
-		TxMBps: rep.Net.TxMBps,
+		TS:        now,
+		CPU:       rep.CPU.Usage,
+		GPU:       rep.GPU.Usage,
+		RAM:       rep.RAM.Usage,
+		CPUTempC:  rep.CPU.TempC,
+		GPUTempC:  rep.GPU.TempC,
+		GPUPowerW: rep.GPU.PowerW,
+		RxMBps:    rep.Net.RxMBps,
+		TxMBps:    rep.Net.TxMBps,
 	}
 	rec.Samples = append(rec.Samples, sample)
 	if len(rec.Samples) > hostMonitorMaxSamples {
 		rec.Samples = rec.Samples[len(rec.Samples)-hostMonitorMaxSamples:]
 	}
+	recordMetricRollupsLocked(rec, sample, deltaSec)
 
 	powerChanged = !wasOnline
 	becameOnline = !wasOnline
@@ -579,16 +636,22 @@ func (m *hostMonitorStore) ObserveProbe(dev WOLDevice, st wolDeviceStatus, now t
 			deltaSec = int64(delta.Seconds())
 		}
 		newSession := !wasOnline || len(rec.Sessions) == 0 || !rec.Sessions[0].Running
+		isWOLProbe := false
 		if newSession {
 			via := "TCP 端口探活上线"
+			src := "probe"
 			if s := strings.TrimSpace(dev.LastWokenAt); s != "" {
 				if woken, err := time.Parse(time.RFC3339, s); err == nil && now.Sub(woken) <= 6*time.Minute && now.Sub(woken) >= -30*time.Second {
 					via = "经 GateHome WOL 唤醒上线"
+					src = "wol"
+					isWOLProbe = true
 				}
 			}
 			rec.Sessions = append([]HostPowerSession{{
+				ID:          "sess-" + rand.Text(),
 				StartedAt:   now,
 				DurationSec: 0,
+				Source:      src,
 				Via:         via,
 				Running:     true,
 			}}, rec.Sessions...)
@@ -600,7 +663,7 @@ func (m *hostMonitorStore) ObserveProbe(dev WOLDevice, st wolDeviceStatus, now t
 		} else if len(rec.Sessions) > 0 && rec.Sessions[0].Running {
 			rec.Sessions[0].DurationSec = int64(now.Sub(rec.Sessions[0].StartedAt).Seconds())
 		}
-		addDailyOnlineSecondsLocked(rec, now, deltaSec, newSession)
+		addDailyOnlineSecondsLocked(rec, now, deltaSec, newSession, isWOLProbe)
 		rec.Online = true
 		rec.State = "online"
 		rec.Source = "probe"

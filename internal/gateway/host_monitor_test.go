@@ -343,3 +343,148 @@ func TestHostMonitorFastStartupAndGracefulOffline(t *testing.T) {
 		t.Fatalf("expected steady session after heartbeat, got sessions=%d uptime=%d dur=%d", len(vt.Sessions), vt.UptimeSeconds, vt.Sessions[0].DurationSec)
 	}
 }
+
+func TestHostMonitorHistoryRollupsQueryAndExport(t *testing.T) {
+	a, h := testAdmin(t)
+	cookie := loginForTest(t, h)
+
+	createResp := adminRequest(h, "POST", "/api/wol/devices", map[string]any{
+		"name":            "书房主机 History",
+		"icon":            "desktop",
+		"mac":             "AA:BB:CC:DD:EE:66",
+		"monitor_mode":    "agent",
+		"report_interval": 30,
+		"notify_power":    true,
+	}, cookie, "")
+	if createResp.Code != 200 {
+		t.Fatalf("create failed: %d %s", createResp.Code, createResp.Body.String())
+	}
+	var created struct {
+		Device WOLDevice `json:"device"`
+	}
+	if err := json.Unmarshal(createResp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	dev := created.Device
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	yesterday := now.Add(-24 * time.Hour)
+	// Simulate cross-day session starting yesterday night and continuing into today
+	dayStartLocal := time.Date(now.Local().Year(), now.Local().Month(), now.Local().Day(), 0, 0, 0, 0, now.Local().Location())
+	crossStart := dayStartLocal.Add(-90 * time.Minute).UTC()
+	crossEnd := dayStartLocal.Add(45 * time.Minute).UTC()
+
+	dev.LastWokenAt = crossStart.Add(-30 * time.Second).Format(time.RFC3339)
+	a.hostMonitor.RecordAgentReport(dev, HostAgentReport{
+		Hostname:      "HIST-PC",
+		OS:            "Windows 11 Pro",
+		BootTime:      crossStart.Format(time.RFC3339),
+		UptimeSeconds: 60,
+		CPU:           HostCPUStats{Usage: 20, TempC: 52},
+		GPU:           HostGPUStats{Usage: 40, TempC: 48, PowerW: 110},
+		RAM:           HostRAMStats{UsedGB: 16, TotalGB: 32, Usage: 50},
+		Net:           HostNetStats{RxMBps: 12.5, TxMBps: 2.0},
+	}, crossStart.Add(time.Minute))
+
+	// Same 5-minute bucket higher spike to verify bucket max tracking
+	a.hostMonitor.RecordAgentReport(dev, HostAgentReport{
+		Hostname:      "HIST-PC",
+		OS:            "Windows 11 Pro",
+		BootTime:      crossStart.Format(time.RFC3339),
+		UptimeSeconds: 120,
+		CPU:           HostCPUStats{Usage: 80, TempC: 72},
+		GPU:           HostGPUStats{Usage: 90, TempC: 66, PowerW: 230},
+		RAM:           HostRAMStats{UsedGB: 20, TotalGB: 32, Usage: 62.5},
+		Net:           HostNetStats{RxMBps: 24.0, TxMBps: 4.0},
+	}, crossStart.Add(2*time.Minute))
+
+	a.hostMonitor.RecordAgentOffline(dev, crossEnd)
+
+	// Start a second session today (agent auto-start, not WOL)
+	dev.LastWokenAt = ""
+	todaySessStart := dayStartLocal.Add(3 * time.Hour).UTC()
+	a.hostMonitor.RecordAgentReport(dev, HostAgentReport{
+		Hostname:      "HIST-PC",
+		OS:            "Windows 11 Pro",
+		BootTime:      todaySessStart.Format(time.RFC3339),
+		UptimeSeconds: 30,
+		CPU:           HostCPUStats{Usage: 35, TempC: 55},
+		GPU:           HostGPUStats{Usage: 25, TempC: 44, PowerW: 85},
+		RAM:           HostRAMStats{UsedGB: 14, TotalGB: 32, Usage: 43.8},
+		Net:           HostNetStats{RxMBps: 5.0, TxMBps: 1.0},
+	}, todaySessStart.Add(30*time.Second))
+
+	// Seed previous-period daily stat so comparison triggers
+	a.hostMonitor.mu.Lock()
+	rec := a.hostMonitor.records[dev.ID]
+	prevKey := yesterday.Local().AddDate(0, 0, -10).Format("2006-01-02")
+	rec.Daily[prevKey] = HostDailyStat{Date: prevKey, OnlineSeconds: 3600, BootCount: 1, WOLBoots: 1}
+	a.hostMonitor.mu.Unlock()
+
+	todayKey := now.Local().Format("2006-01-02")
+
+	// Query 7d history with single-day drilldown on today -> should clip cross-day session at 00:00
+	histResp := adminRequest(h, "GET", "/api/wol/hosts/"+dev.ID+"/history?range=7d&date="+todayKey+"&page=1&page_size=1", nil, cookie, "")
+	if histResp.Code != 200 {
+		t.Fatalf("history query failed: %d %s", histResp.Code, histResp.Body.String())
+	}
+	var hist HostHistoryResponse
+	if err := json.Unmarshal(histResp.Body.Bytes(), &hist); err != nil {
+		t.Fatal(err)
+	}
+	if len(hist.Daily) != 7 {
+		t.Fatalf("expected 7 daily entries, got %d", len(hist.Daily))
+	}
+	if hist.Sessions.Total != 2 || len(hist.Sessions.Items) != 1 {
+		t.Fatalf("expected total=2 page_size=1, got total=%d items=%d", hist.Sessions.Total, len(hist.Sessions.Items))
+	}
+	if len(hist.DaySegments) < 2 {
+		t.Fatalf("expected >=2 day segments on %s, got %+v", todayKey, hist.DaySegments)
+	}
+	if !hist.DaySegments[0].ClippedStart || hist.DaySegments[0].StartMin != 0 {
+		t.Fatalf("expected first segment clipped at 00:00, got %+v", hist.DaySegments[0])
+	}
+
+	// Source filter: wol only
+	wolResp := adminRequest(h, "GET", "/api/wol/hosts/"+dev.ID+"/history?range=30d&source=wol", nil, cookie, "")
+	if wolResp.Code != 200 {
+		t.Fatalf("wol filter failed: %d", wolResp.Code)
+	}
+	var wolHist HostHistoryResponse
+	if err := json.Unmarshal(wolResp.Body.Bytes(), &wolHist); err != nil {
+		t.Fatal(err)
+	}
+	if wolHist.Sessions.Total != 1 || wolHist.Sessions.Items[0].Source != "wol" {
+		t.Fatalf("expected 1 wol session, got %+v", wolHist.Sessions)
+	}
+	if wolHist.Sessions.Items[0].MaxCPU < 80 || wolHist.Sessions.Items[0].MaxGPU < 90 {
+		t.Fatalf("expected session peak metrics recorded, got %+v", wolHist.Sessions.Items[0])
+	}
+
+	// Year range returns 12 monthly items
+	yearResp := adminRequest(h, "GET", "/api/wol/hosts/"+dev.ID+"/history?range=year", nil, cookie, "")
+	if yearResp.Code != 200 {
+		t.Fatalf("year query failed: %d", yearResp.Code)
+	}
+	var yearHist HostHistoryResponse
+	if err := json.Unmarshal(yearResp.Body.Bytes(), &yearHist); err != nil {
+		t.Fatal(err)
+	}
+	if len(yearHist.Monthly) != 12 {
+		t.Fatalf("expected 12 monthly items, got %d", len(yearHist.Monthly))
+	}
+
+	// CSV export
+	csvResp := adminRequest(h, "GET", "/api/wol/hosts/"+dev.ID+"/history/export?range=7d", nil, cookie, "")
+	if csvResp.Code != 200 || !strings.Contains(csvResp.Header().Get("Content-Type"), "text/csv") {
+		t.Fatalf("unexpected csv export response: %d ct=%s", csvResp.Code, csvResp.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(csvResp.Body.String(), "每日汇总") || !strings.Contains(csvResp.Body.String(), "开关机记录") {
+		t.Fatalf("expected csv sections in export, got %q", csvResp.Body.String())
+	}
+
+	// Unknown host returns 404
+	if notFound := adminRequest(h, "GET", "/api/wol/hosts/nonexistent/history", nil, cookie, ""); notFound.Code != 404 {
+		t.Fatalf("expected 404 for unknown host, got %d", notFound.Code)
+	}
+}

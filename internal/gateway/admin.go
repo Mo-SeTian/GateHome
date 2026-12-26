@@ -217,6 +217,8 @@ func (a *Admin) Handler() http.Handler {
 	mux.HandleFunc("GET /api/wol/status", a.requireAuth(a.wolDeviceStatuses))
 	mux.HandleFunc("GET /api/wol/arp", a.requireAuth(a.listARPNeighbors))
 	mux.HandleFunc("GET /api/wol/hosts/telemetry", a.requireAuth(a.wolHostsTelemetry))
+	mux.HandleFunc("GET /api/wol/hosts/{id}/history", a.requireAuth(a.wolHostHistory))
+	mux.HandleFunc("GET /api/wol/hosts/{id}/history/export", a.requireAuth(a.wolHostHistoryExport))
 	mux.HandleFunc("POST /api/wol/devices/{id}/agent-token", a.requireAuth(a.rotateWOLAgentToken))
 	mux.HandleFunc("GET /api/wol/devices/{id}/agent-install.ps1", a.requireAuth(a.wolAgentInstallScript))
 	mux.HandleFunc("GET /api/wol/agent/download", a.requireAuth(a.downloadWOLAgentBinary))
@@ -428,7 +430,7 @@ func (a *Admin) Handler() http.Handler {
 			mcpHandler.ServeHTTP(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/status" && r.URL.Path != "/api/dashboard" && r.URL.Path != "/api/service-health" && r.URL.Path != "/api/agent/report" && r.URL.Path != "/api/wol/hosts/telemetry" && !(r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/backups/")) && r.URL.Path != "/api/logs" && r.URL.Path != "/api/statistics" && r.URL.Path != "/api/ddns/records" && r.URL.Path != "/api/maintenance/online-update-status" && !(r.Method == "GET" && (r.URL.Path == "/api/ip-blocks" || r.URL.Path == "/api/runtime" || r.URL.Path == "/api/remote-home" || r.URL.Path == "/api/account/sessions" || r.URL.Path == "/api/mihomo/logs" || strings.HasPrefix(r.URL.Path, "/api/service-health/") || strings.HasPrefix(r.URL.Path, "/api/service-discovery/") || strings.HasPrefix(r.URL.Path, "/api/route-images/") || r.URL.Path == "/api/icons" || strings.HasPrefix(r.URL.Path, "/api/icons/"))) && r.URL.Path != "/api/mihomo/ctrl" && !strings.HasPrefix(r.URL.Path, "/api/mihomo/ctrl/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/status" && r.URL.Path != "/api/dashboard" && r.URL.Path != "/api/service-health" && r.URL.Path != "/api/agent/report" && r.URL.Path != "/api/wol/hosts/telemetry" && !(r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/wol/hosts/")) && !(r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/backups/")) && r.URL.Path != "/api/logs" && r.URL.Path != "/api/statistics" && r.URL.Path != "/api/ddns/records" && r.URL.Path != "/api/maintenance/online-update-status" && !(r.Method == "GET" && (r.URL.Path == "/api/ip-blocks" || r.URL.Path == "/api/runtime" || r.URL.Path == "/api/remote-home" || r.URL.Path == "/api/account/sessions" || r.URL.Path == "/api/mihomo/logs" || strings.HasPrefix(r.URL.Path, "/api/service-health/") || strings.HasPrefix(r.URL.Path, "/api/service-discovery/") || strings.HasPrefix(r.URL.Path, "/api/route-images/") || r.URL.Path == "/api/icons" || strings.HasPrefix(r.URL.Path, "/api/icons/"))) && r.URL.Path != "/api/mihomo/ctrl" && !strings.HasPrefix(r.URL.Path, "/api/mihomo/ctrl/") {
 			started := time.Now()
 			logged := &loggedResponseWriter{ResponseWriter: w}
 			w = logged

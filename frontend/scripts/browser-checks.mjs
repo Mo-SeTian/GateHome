@@ -2725,17 +2725,32 @@ try {
   await heroPanel.getByRole('heading', { name: '测试工作站 Pro' }).waitFor()
   await heroPanel.getByRole('button', { name: '一键唤醒', exact: true }).click()
 
-  // Verify Year/Month switch, click day bar to filter sessions, and 390px/320px responsive layout
+  // Verify History Analytics workspace: switch tab, month view, day drilldown, year heatmap, source filter, and 390px/320px responsive layout
+  await wolPage.getByRole('tab', { name: '历史数据分析' }).click()
+  await wolPage.getByRole('button', { name: '按月浏览', exact: true }).click()
   await wolPage.getByRole('button', { name: '本月', exact: true }).click()
-  const todayDayBtn = wolPage.locator('.bar-col').nth(new Date().getDate() - 1)
+  const todayDayBtn = wolPage.locator('.history-workspace .bar-col').nth(new Date().getDate() - 1)
+  await todayDayBtn.waitFor()
   await todayDayBtn.click()
   await wolPage.getByRole('button', { name: '查看全部', exact: true }).waitFor()
   await wolPage.getByRole('button', { name: '查看全部', exact: true }).click()
+  await wolPage.getByRole('button', { name: '全年热力图', exact: true }).click()
+  await wolPage.locator('.heatmap-grid').waitFor()
+  await wolPage.getByRole('button', { name: '近 30 天', exact: true }).click()
+  await wolPage.getByRole('button', { name: 'WOL 唤醒', exact: true }).click()
+  await wolPage.getByRole('button', { name: '全部记录', exact: true }).click()
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 })
     await page.waitForFunction(() => (document.querySelector('.wol-page')?.clientWidth || 0) >= 260)
     const dims = await wolPage.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
-    assert.ok(dims.scrollWidth <= dims.clientWidth, `wol overflow at width=${width}: ${dims.scrollWidth} > ${dims.clientWidth}`)
+    assert.ok(dims.scrollWidth <= dims.clientWidth, `wol history overflow at width=${width}: ${dims.scrollWidth} > ${dims.clientWidth}`)
+  }
+  await wolPage.getByRole('tab', { name: '实时监控与概览' }).click()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.waitForFunction(() => (document.querySelector('.wol-page')?.clientWidth || 0) >= 260)
+    const dims = await wolPage.evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+    assert.ok(dims.scrollWidth <= dims.clientWidth, `wol live overflow at width=${width}: ${dims.scrollWidth} > ${dims.clientWidth}`)
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
   page.once('dialog', d => d.accept())

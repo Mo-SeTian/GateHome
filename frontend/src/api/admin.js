@@ -39,6 +39,8 @@ export const adminApi = {
   wolStatus: (signal) => request('/api/wol/status', { signal }),
   wolARPNeighbors: (signal) => request('/api/wol/arp', { signal }),
   wolHostsTelemetry: (signal) => request('/api/wol/hosts/telemetry', { signal }),
+  wolHostHistory: (id, params = {}, signal) => request(queryPath(`/api/wol/hosts/${encodeURIComponent(id)}/history`, params), { signal }),
+  wolHostHistoryExportURL: (id, params = {}) => queryPath(`/api/wol/hosts/${encodeURIComponent(id)}/history/export`, params),
   rotateWOLAgentToken: (id) => request(`/api/wol/devices/${encodeURIComponent(id)}/agent-token`, { method: 'POST', body: {} }),
   wolAgentInstallScriptURL: (id, server) => {
     const qs = server ? `?server=${encodeURIComponent(server)}` : ''

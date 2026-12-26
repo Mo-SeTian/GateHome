@@ -72,58 +72,7 @@
 
     <!-- Active Host Detail Dashboard -->
     <template v-if="activeDevice">
-      <!-- KPI Row -->
-      <section class="kpi-grid" aria-label="主机在线统计概览">
-        <SpotlightCard class="kpi-card">
-          <div class="kpi-label">
-            <span>当前连续开机</span>
-            <span>{{ activeTele.source === 'agent' ? 'Agent' : '探活' }}</span>
-          </div>
-          <div class="kpi-val" :class="activeState === 'online' ? 'ok' : 'warn'">
-            {{ activeState === 'online' ? formatDuration(activeTele.uptime_seconds) : '已离线' }}
-          </div>
-          <div class="kpi-sub">
-            <template v-if="activeState === 'online' && activeTele.boot_time">
-              启动于 {{ formatShortTime(activeTele.boot_time) }}
-            </template>
-            <template v-else-if="activeDevice.last_woken_at">
-              上次唤醒 {{ reportDate(activeDevice.last_woken_at) }}
-            </template>
-            <template v-else>等待开机或唤醒</template>
-          </div>
-        </SpotlightCard>
-
-        <SpotlightCard class="kpi-card">
-          <div class="kpi-label">
-            <span>今日在线时长</span>
-            <span class="mono">开机 {{ activeTele.today_boots || 0 }} 次</span>
-          </div>
-          <div class="kpi-val">{{ formatDuration(activeTele.today_online_sec) }}</div>
-          <div class="kpi-sub">按自启心跳与探活自动累计</div>
-        </SpotlightCard>
-
-        <SpotlightCard class="kpi-card">
-          <div class="kpi-label">
-            <span>近 7 天累计</span>
-            <span class="mono">共 {{ activeTele.week_boots || 0 }} 次</span>
-          </div>
-          <div class="kpi-val">{{ formatHoursTotal(activeTele.week_online_sec) }}</div>
-          <div class="kpi-sub">日均开机 {{ formatAvgHours(activeTele.week_online_sec) }}</div>
-        </SpotlightCard>
-
-        <SpotlightCard class="kpi-card">
-          <div class="kpi-label">
-            <span>状态采集方式</span>
-            <span class="mono">{{ activeDevice.monitor_mode === 'agent' ? 'Agent' : 'TCP 探测' }}</span>
-          </div>
-          <div class="kpi-val kpi-val-sm">
-            {{ statusChannelHeadline(activeDevice, activeTele) }}
-          </div>
-          <div class="kpi-sub mono">{{ statusChannelSub(activeDevice, activeTele) }}</div>
-        </SpotlightCard>
-      </section>
-
-      <!-- Hero + Hardware Metrics -->
+      <!-- Hero Identity + View Mode Tabs -->
       <SpotlightCard class="hero-panel">
         <div class="hero-top">
           <div class="hero-id">
@@ -179,275 +128,289 @@
           </div>
         </div>
 
-        <template v-if="hasAgentMetrics(activeTele)">
-          <!-- 4 Hardware Metric Cards -->
-          <div class="hw-grid">
-            <!-- CPU -->
-            <div class="hw-box">
-              <div class="hw-head">
-                <span class="hw-name">CPU 处理器</span>
-                <span class="hw-big mono">{{ fmtPct(activeTele.cpu?.usage) }}%</span>
-              </div>
-              <div class="hw-model">{{ activeTele.cpu?.model || '处理器信息待识别' }}</div>
-              <div class="meter-bar">
-                <div class="meter-fill" :class="usageTone(activeTele.cpu?.usage)" :style="{ width: pctWidth(activeTele.cpu?.usage) }"></div>
-              </div>
-              <div class="hw-facts mono">
-                <span v-if="activeTele.cpu?.cores">{{ activeTele.cpu.cores }} 核 / {{ activeTele.cpu.threads || activeTele.cpu.cores }} 线程</span>
-                <span v-if="activeTele.cpu?.freq_ghz">主频 {{ activeTele.cpu.freq_ghz }} GHz</span>
-                <span v-if="activeTele.cpu?.temp_c">温度 {{ activeTele.cpu.temp_c }} °C</span>
-              </div>
-            </div>
+        <div class="view-tabs-bar">
+          <div class="view-segmented" role="tablist" aria-label="主机数据视图">
+            <button
+              type="button"
+              role="tab"
+              class="view-seg-btn"
+              :class="{ active: activeViewTab === 'live' }"
+              :aria-selected="activeViewTab === 'live'"
+              @click="activeViewTab = 'live'"
+            >
+              <Activity :size="14" aria-hidden="true" />
+              <span>实时监控与概览</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="view-seg-btn"
+              :class="{ active: activeViewTab === 'history' }"
+              :aria-selected="activeViewTab === 'history'"
+              @click="activeViewTab = 'history'"
+            >
+              <CalendarRange :size="14" aria-hidden="true" />
+              <span>历史数据分析</span>
+            </button>
+          </div>
+          <span class="view-tabs-note mono">支持 5 年日汇总 · 180 天降采样负载 · 2,000 条开关机台账</span>
+        </div>
 
-            <!-- GPU -->
-            <div class="hw-box">
-              <div class="hw-head">
-                <span class="hw-name">GPU 显卡</span>
-                <span class="hw-big mono">{{ activeTele.gpu?.vram_total_gb || activeTele.gpu?.usage ? `${fmtPct(activeTele.gpu?.usage)}%` : '待机/核显' }}</span>
-              </div>
-              <div class="hw-model">{{ activeTele.gpu?.model || '未检测到独立显卡传感器' }}</div>
-              <div class="meter-bar">
-                <div class="meter-fill orange" :style="{ width: pctWidth(activeTele.gpu?.usage) }"></div>
-              </div>
-              <div class="hw-facts mono">
-                <span v-if="activeTele.gpu?.vram_total_gb">显存 {{ activeTele.gpu.vram_used_gb }} / {{ activeTele.gpu.vram_total_gb }} GB</span>
-                <span v-if="activeTele.gpu?.temp_c">温度 {{ activeTele.gpu.temp_c }} °C</span>
-                <span v-if="activeTele.gpu?.power_w">功耗 {{ activeTele.gpu.power_w }} W</span>
-                <span v-if="!activeTele.gpu?.vram_total_gb && !activeTele.gpu?.temp_c">安装 NVIDIA 驱动后自动采集显存与功耗</span>
-              </div>
-            </div>
-
-            <!-- RAM -->
-            <div class="hw-box">
-              <div class="hw-head">
-                <span class="hw-name">内存 RAM</span>
-                <span class="hw-big mono">{{ fmtPct(activeTele.ram?.usage) }}%</span>
-              </div>
-              <div class="hw-model mono">
-                {{ activeTele.ram?.used_gb || 0 }} GB / {{ activeTele.ram?.total_gb || 0 }} GB
-              </div>
-              <div class="meter-bar">
-                <div class="meter-fill ok" :style="{ width: pctWidth(activeTele.ram?.usage) }"></div>
-              </div>
-              <div class="hw-facts mono">
-                <span>{{ activeTele.ram?.spec || '物理内存已用比率' }}</span>
-              </div>
-            </div>
-
-            <!-- Disks & Network -->
-            <div class="hw-box">
-              <div class="hw-head">
-                <span class="hw-name">磁盘与网络吞吐</span>
-                <span class="hw-facts mono">↓ {{ fmtRate(activeTele.net?.rx_mbps) }} · ↑ {{ fmtRate(activeTele.net?.tx_mbps) }} MB/s</span>
-              </div>
-              <div v-if="activeTele.disks?.length" class="disk-rows">
-                <div v-for="disk in activeTele.disks.slice(0, 4)" :key="disk.mount || disk.label" class="disk-row">
-                  <div class="disk-row-top">
-                    <span>{{ disk.label }}</span>
-                    <span>{{ disk.used_gb }} / {{ disk.total_gb }} GB ({{ fmtPct(disk.usage) }}%)</span>
-                  </div>
-                  <div class="meter-bar">
-                    <div class="meter-fill" :class="usageTone(disk.usage)" :style="{ width: pctWidth(disk.usage) }"></div>
-                  </div>
+        <!-- Live Hardware Metrics inside Hero when in live tab -->
+        <template v-if="activeViewTab === 'live'">
+          <template v-if="hasAgentMetrics(activeTele)">
+            <!-- 4 Hardware Metric Cards -->
+            <div class="hw-grid">
+              <!-- CPU -->
+              <div class="hw-box">
+                <div class="hw-head">
+                  <span class="hw-name">CPU 处理器</span>
+                  <span class="hw-big mono">{{ fmtPct(activeTele.cpu?.usage) }}%</span>
+                </div>
+                <div class="hw-model">{{ activeTele.cpu?.model || '处理器信息待识别' }}</div>
+                <div class="meter-bar">
+                  <div class="meter-fill" :class="usageTone(activeTele.cpu?.usage)" :style="{ width: pctWidth(activeTele.cpu?.usage) }"></div>
+                </div>
+                <div class="hw-facts mono">
+                  <span v-if="activeTele.cpu?.cores">{{ activeTele.cpu.cores }} 核 / {{ activeTele.cpu.threads || activeTele.cpu.cores }} 线程</span>
+                  <span v-if="activeTele.cpu?.freq_ghz">主频 {{ activeTele.cpu.freq_ghz }} GHz</span>
+                  <span v-if="activeTele.cpu?.temp_c">温度 {{ activeTele.cpu.temp_c }} °C</span>
                 </div>
               </div>
-              <p v-else class="form-note">暂无固定磁盘数据，等待下次 Agent 上报。</p>
-            </div>
-          </div>
 
-          <!-- Real-Time Sparkline Chart -->
-          <div class="spark-box">
-            <div class="spark-head">
-              <strong>近期负载曲线（最近 {{ activeTele.samples?.length || 0 }} 次心跳采样）</strong>
-              <div class="spark-toggles">
-                <button
-                  type="button"
-                  class="spark-pill"
-                  :class="{ off: !seriesVisible.cpu }"
-                  @click="seriesVisible.cpu = !seriesVisible.cpu"
-                >
-                  <span class="dot-sm" style="background: #6366f1"></span>
-                  <span>CPU {{ fmtPct(activeTele.cpu?.usage) }}%</span>
-                </button>
-                <button
-                  type="button"
-                  class="spark-pill"
-                  :class="{ off: !seriesVisible.gpu }"
-                  @click="seriesVisible.gpu = !seriesVisible.gpu"
-                >
-                  <span class="dot-sm" style="background: #f97316"></span>
-                  <span>GPU {{ fmtPct(activeTele.gpu?.usage) }}%</span>
-                </button>
-                <button
-                  type="button"
-                  class="spark-pill"
-                  :class="{ off: !seriesVisible.ram }"
-                  @click="seriesVisible.ram = !seriesVisible.ram"
-                >
-                  <span class="dot-sm" style="background: #10b981"></span>
-                  <span>内存 {{ fmtPct(activeTele.ram?.usage) }}%</span>
-                </button>
+              <!-- GPU -->
+              <div class="hw-box">
+                <div class="hw-head">
+                  <span class="hw-name">GPU 显卡</span>
+                  <span class="hw-big mono">{{ activeTele.gpu?.vram_total_gb || activeTele.gpu?.usage ? `${fmtPct(activeTele.gpu?.usage)}%` : '待机/核显' }}</span>
+                </div>
+                <div class="hw-model">{{ activeTele.gpu?.model || '未检测到独立显卡传感器' }}</div>
+                <div class="meter-bar">
+                  <div class="meter-fill orange" :style="{ width: pctWidth(activeTele.gpu?.usage) }"></div>
+                </div>
+                <div class="hw-facts mono">
+                  <span v-if="activeTele.gpu?.vram_total_gb">显存 {{ activeTele.gpu.vram_used_gb }} / {{ activeTele.gpu.vram_total_gb }} GB</span>
+                  <span v-if="activeTele.gpu?.temp_c">温度 {{ activeTele.gpu.temp_c }} °C</span>
+                  <span v-if="activeTele.gpu?.power_w">功耗 {{ activeTele.gpu.power_w }} W</span>
+                  <span v-if="!activeTele.gpu?.vram_total_gb && !activeTele.gpu?.temp_c">安装 NVIDIA 驱动后自动采集显存与功耗</span>
+                </div>
+              </div>
+
+              <!-- RAM -->
+              <div class="hw-box">
+                <div class="hw-head">
+                  <span class="hw-name">内存 RAM</span>
+                  <span class="hw-big mono">{{ fmtPct(activeTele.ram?.usage) }}%</span>
+                </div>
+                <div class="hw-model mono">
+                  {{ activeTele.ram?.used_gb || 0 }} GB / {{ activeTele.ram?.total_gb || 0 }} GB
+                </div>
+                <div class="meter-bar">
+                  <div class="meter-fill ok" :style="{ width: pctWidth(activeTele.ram?.usage) }"></div>
+                </div>
+                <div class="hw-facts mono">
+                  <span>{{ activeTele.ram?.spec || '物理内存已用比率' }}</span>
+                </div>
+              </div>
+
+              <!-- Disks & Network -->
+              <div class="hw-box">
+                <div class="hw-head">
+                  <span class="hw-name">磁盘与网络吞吐</span>
+                  <span class="hw-facts mono">↓ {{ fmtRate(activeTele.net?.rx_mbps) }} · ↑ {{ fmtRate(activeTele.net?.tx_mbps) }} MB/s</span>
+                </div>
+                <div v-if="activeTele.disks?.length" class="disk-rows">
+                  <div v-for="disk in activeTele.disks.slice(0, 4)" :key="disk.mount || disk.label" class="disk-row">
+                    <div class="disk-row-top">
+                      <span>{{ disk.label }}</span>
+                      <span>{{ disk.used_gb }} / {{ disk.total_gb }} GB ({{ fmtPct(disk.usage) }}%)</span>
+                    </div>
+                    <div class="meter-bar">
+                      <div class="meter-fill" :class="usageTone(disk.usage)" :style="{ width: pctWidth(disk.usage) }"></div>
+                    </div>
+                  </div>
+                </div>
+                <p v-else class="form-note">暂无固定磁盘数据，等待下次 Agent 上报。</p>
               </div>
             </div>
-            <svg v-if="(activeTele.samples?.length || 0) >= 2" viewBox="0 0 600 120" preserveAspectRatio="none" class="spark-svg" role="img" aria-label="CPU GPU 内存占用趋势图">
-              <line x1="0" y1="30" x2="600" y2="30" class="spark-grid-line" vector-effect="non-scaling-stroke" />
-              <line x1="0" y1="60" x2="600" y2="60" class="spark-grid-line" vector-effect="non-scaling-stroke" />
-              <line x1="0" y1="90" x2="600" y2="90" class="spark-grid-line" vector-effect="non-scaling-stroke" />
-              <polyline
-                v-if="seriesVisible.cpu"
-                :points="sparkPoints(activeTele.samples, 'cpu')"
-                fill="none"
-                stroke="#6366f1"
-                stroke-width="2.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                vector-effect="non-scaling-stroke"
+
+            <!-- Interactive Live Metric Chart -->
+            <div class="spark-box">
+              <div class="spark-head">
+                <strong>近期负载曲线（最近 {{ activeTele.samples?.length || 0 }} 次心跳采样）</strong>
+                <button type="button" class="btn btn-secondary btn-sm" @click="activeViewTab = 'history'">
+                  <span>查看完整历史回放</span>
+                </button>
+              </div>
+              <HostMetricChart
+                :points="liveMetricPoints"
+                :compact="true"
+                :show-peak-band="false"
+                title-prefix="实时"
+                aria-label="CPU GPU 内存占用趋势图"
+                :empty-text="`已记录 ${activeTele.samples?.length || 0} 个采样点，收到 2 次以上心跳后自动绘制交互曲线。`"
               />
-              <polyline
-                v-if="seriesVisible.gpu"
-                :points="sparkPoints(activeTele.samples, 'gpu')"
-                fill="none"
-                stroke="#f97316"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                vector-effect="non-scaling-stroke"
-              />
-              <polyline
-                v-if="seriesVisible.ram"
-                :points="sparkPoints(activeTele.samples, 'ram')"
-                fill="none"
-                stroke="#10b981"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                vector-effect="non-scaling-stroke"
-              />
-            </svg>
-            <p v-else class="form-note">已记录 {{ activeTele.samples?.length || 0 }} 个采样点，收到 2 次以上心跳后自动绘制实时折线图。</p>
+            </div>
+          </template>
+
+          <!-- Agent / Probe Fallback Banner -->
+          <div v-else class="fallback-banner">
+            <div>
+              <h3>{{ activeDevice.monitor_mode === 'agent' ? 'Windows 小软件尚未连接（等待首次上报）' : '当前主机使用无侵入 TCP 探活模式' }}</h3>
+              <p>
+                {{ activeDevice.monitor_mode === 'agent'
+                  ? '请在目标 Windows 电脑运行下方小软件并完成令牌配置；运行后会在右下角系统托盘显示图标，支持右键手动勾选开机自启，并持续汇报 CPU、GPU、内存、磁盘与在线时长。'
+                  : 'GateHome 会持续探测端口并记录开机时长与次数；如需查看 CPU、GPU 温度功耗、内存与磁盘详情，可在目标 Windows 电脑安装托盘小软件。' }}
+              </p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" @click="openAgentModal(activeDevice)">
+              <Terminal :size="14" aria-hidden="true" />
+              <span>部署 Windows 小软件</span>
+            </button>
           </div>
         </template>
-
-        <!-- Agent / Probe Fallback Banner -->
-        <div v-else class="fallback-banner">
-          <div>
-            <h3>{{ activeDevice.monitor_mode === 'agent' ? 'Windows 小软件尚未连接（等待首次上报）' : '当前主机使用无侵入 TCP 探活模式' }}</h3>
-            <p>
-              {{ activeDevice.monitor_mode === 'agent'
-                ? '请在目标 Windows 电脑运行下方小软件并完成令牌配置；运行后会在右下角系统托盘显示图标，支持右键手动勾选开机自启，并持续汇报 CPU、GPU、内存、磁盘与在线时长。'
-                : 'GateHome 会持续探测端口并记录开机时长与次数；如需查看 CPU、GPU 温度功耗、内存与磁盘详情，可在目标 Windows 电脑安装托盘小软件。' }}
-            </p>
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" @click="openAgentModal(activeDevice)">
-            <Terminal :size="14" aria-hidden="true" />
-            <span>部署 Windows 小软件</span>
-          </button>
-        </div>
       </SpotlightCard>
 
-      <!-- Bottom Split: Year/Month Bar Chart + Power Sessions Timeline -->
-      <section class="split-grid">
-        <SpotlightCard class="split-card">
-          <div class="sec-head">
-            <div class="sec-title-wrap">
-              <h3>在线时长与开机次数</h3>
-              <span class="sum-pill mono">{{ monthSummary.label }} {{ formatHoursTotal(monthSummary.totalSec) }} · {{ monthSummary.totalBoots }}次</span>
+      <!-- Live View: KPI Row + Quick Preview Split -->
+      <template v-if="activeViewTab === 'live'">
+        <section class="kpi-grid" aria-label="主机在线统计概览">
+          <SpotlightCard class="kpi-card">
+            <div class="kpi-label">
+              <span>当前连续开机</span>
+              <span>{{ activeTele.source === 'agent' ? 'Agent' : '探活' }}</span>
             </div>
-            <div class="ym-bar" role="group" aria-label="选择统计年月">
-              <button type="button" class="ym-btn" aria-label="上个月" @click="prevMonth">‹</button>
-              <select v-model.number="selectedYear" class="ym-select" aria-label="选择年份">
-                <option v-for="y in yearOptions" :key="y" :value="y">{{ y }}年</option>
-              </select>
-              <select v-model.number="selectedMonth" class="ym-select" aria-label="选择月份">
-                <option v-for="m in 12" :key="m" :value="m">{{ m }}月</option>
-              </select>
-              <button type="button" class="ym-btn" aria-label="下个月" :disabled="isCurrentMonth" @click="nextMonth">›</button>
-              <button type="button" class="ym-btn ym-today" @click="goCurrentMonth">本月</button>
+            <div class="kpi-val" :class="activeState === 'online' ? 'ok' : 'warn'">
+              {{ activeState === 'online' ? formatDuration(activeTele.uptime_seconds) : '已离线' }}
             </div>
-          </div>
-
-          <div class="bar-chart-box compact">
-            <div class="bar-yaxis mono" aria-hidden="true">
-              <span v-for="tick in barYTicks" :key="tick">{{ tick }}</span>
-            </div>
-            <div class="bar-plot">
-              <div class="bar-gridlines" aria-hidden="true">
-                <span></span>
-                <span></span>
-                <span></span>
-              </div>
-              <div class="bar-chart compact" role="group" aria-label="按日在线时长柱状图">
-                <button
-                  v-for="(bar, idx) in monthBars"
-                  :key="bar.date"
-                  type="button"
-                  class="bar-col"
-                  :class="{ sel: inspectedDayBar?.date === bar.date, 'user-sel': selectedDate === bar.date }"
-                  :title="`${bar.date} · 在线 ${formatDuration(bar.online_seconds)} · 开机 ${bar.boot_count} 次（点击查看当日记录）`"
-                  :aria-pressed="selectedDate === bar.date"
-                  @click="selectChartDay(bar)"
-                >
-                  <span class="bar-track">
-                    <span class="bar-pill" :style="{ height: barHeightPct(bar) }"></span>
-                  </span>
-                  <span class="bar-lbl">{{ barLabelText(bar, idx) }}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="inspectedDayBar" class="sel-summary">
-            <span class="mono">
-              {{ inspectedDayBar.date }}{{ inspectedDayBar.isToday ? '（今日）' : '' }}
-              <span v-if="selectedDate === inspectedDayBar.date" class="sel-hint">· 已筛选右侧记录</span>
-            </span>
-            <span class="mono">
-              在线 <strong>{{ formatDuration(inspectedDayBar.online_seconds) }}</strong> · 开机 <strong>{{ inspectedDayBar.boot_count }}</strong> 次
-            </span>
-          </div>
-        </SpotlightCard>
-
-        <SpotlightCard class="split-card">
-          <div class="sec-head">
-            <h3>开关机记录</h3>
-            <div class="sess-badges">
-              <template v-if="selectedDate">
-                <span class="badge badge-brand mono">{{ selectedDate.slice(5) }} 当日 ({{ displayedSessions.length }})</span>
-                <button type="button" class="ym-btn ym-clear" @click="selectedDate = ''">查看全部</button>
+            <div class="kpi-sub">
+              <template v-if="activeState === 'online' && activeTele.boot_time">
+                启动于 {{ formatShortTime(activeTele.boot_time) }}
               </template>
-              <span v-else class="badge badge-neutral">最近 {{ activeTele.sessions?.length || 0 }} 次</span>
+              <template v-else-if="activeDevice.last_woken_at">
+                上次唤醒 {{ reportDate(activeDevice.last_woken_at) }}
+              </template>
+              <template v-else>等待开机或唤醒</template>
             </div>
-          </div>
-          <div v-if="displayedSessions.length" class="timeline">
-            <div v-for="(sess, idx) in displayedSessions" :key="sess.started_at + idx" class="tl-row">
-              <span class="tl-dot" :class="{ on: sess.running }" aria-hidden="true"></span>
-              <div class="tl-main">
-                <div class="tl-time">
-                  {{ formatShortTime(sess.started_at) }} → {{ sess.running ? '运行中' : formatShortTime(sess.ended_at) }}
-                </div>
-                <div class="tl-sub">{{ sess.via }}</div>
-              </div>
-              <span class="tl-dur">{{ formatDuration(sess.duration_sec) }}</span>
-            </div>
-          </div>
-          <div v-else class="empty-sessions">
-            <p class="form-note">
-              {{ selectedDate ? `${selectedDate} 暂无开关机记录。` : '暂无开关机历史记录，主机上线后会自动生成时间线。' }}
-            </p>
-            <button v-if="selectedDate" type="button" class="ym-btn" @click="selectedDate = ''">显示最近记录</button>
-          </div>
+          </SpotlightCard>
 
-          <label class="notify-row toggle-row">
-            <span>开机 / 关机离线时推送告警通知</span>
-            <input
-              type="checkbox"
-              :checked="Boolean(activeDevice.notify_power)"
-              :disabled="togglingNotify"
-              @change="togglePowerNotify(activeDevice, $event.target.checked)"
-            />
-          </label>
-        </SpotlightCard>
-      </section>
+          <SpotlightCard class="kpi-card">
+            <div class="kpi-label">
+              <span>今日在线时长</span>
+              <span class="mono">开机 {{ activeTele.today_boots || 0 }} 次</span>
+            </div>
+            <div class="kpi-val">{{ formatDuration(activeTele.today_online_sec) }}</div>
+            <div class="kpi-sub">按自启心跳与探活自动累计</div>
+          </SpotlightCard>
+
+          <SpotlightCard class="kpi-card">
+            <div class="kpi-label">
+              <span>近 7 天累计</span>
+              <span class="mono">共 {{ activeTele.week_boots || 0 }} 次</span>
+            </div>
+            <div class="kpi-val">{{ formatHoursTotal(activeTele.week_online_sec) }}</div>
+            <div class="kpi-sub">日均开机 {{ formatAvgHours(activeTele.week_online_sec) }}</div>
+          </SpotlightCard>
+
+          <SpotlightCard class="kpi-card">
+            <div class="kpi-label">
+              <span>状态采集方式</span>
+              <span class="mono">{{ activeDevice.monitor_mode === 'agent' ? 'Agent' : 'TCP 探测' }}</span>
+            </div>
+            <div class="kpi-val kpi-val-sm">
+              {{ statusChannelHeadline(activeDevice, activeTele) }}
+            </div>
+            <div class="kpi-sub mono">{{ statusChannelSub(activeDevice, activeTele) }}</div>
+          </SpotlightCard>
+        </section>
+
+        <!-- Compact 7-day Preview + Recent 5 Sessions -->
+        <section class="split-grid">
+          <SpotlightCard class="split-card">
+            <div class="sec-head">
+              <div class="sec-title-wrap">
+                <h3>近 7 天在线趋势</h3>
+                <span class="sum-pill mono">{{ formatHoursTotal(activeTele.week_online_sec) }} · {{ activeTele.week_boots || 0 }} 次</span>
+              </div>
+              <button type="button" class="ym-btn ym-today" @click="activeViewTab = 'history'">深度历史分析 →</button>
+            </div>
+
+            <div class="bar-chart-box compact">
+              <div class="bar-yaxis mono" aria-hidden="true">
+                <span v-for="tick in weekYTicks" :key="tick">{{ tick }}</span>
+              </div>
+              <div class="bar-plot">
+                <div class="bar-gridlines" aria-hidden="true">
+                  <span></span>
+                  <span></span>
+                  <span></span>
+                </div>
+                <div class="bar-chart compact" role="group" aria-label="近 7 天在线时长柱状图">
+                  <button
+                    v-for="bar in weekBars"
+                    :key="bar.date"
+                    type="button"
+                    class="bar-col"
+                    :title="`${bar.date} · 在线 ${formatDuration(bar.online_seconds)} · 开机 ${bar.boot_count} 次（点击进入历史分析）`"
+                    @click="activeViewTab = 'history'"
+                  >
+                    <span class="bar-track">
+                      <span class="bar-pill" :style="{ height: weekBarHeightPct(bar) }"></span>
+                    </span>
+                    <span class="bar-lbl">{{ bar.label }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </SpotlightCard>
+
+          <SpotlightCard class="split-card">
+            <div class="sec-head">
+              <h3>最近开关机记录</h3>
+              <div class="sess-badges">
+                <span class="badge badge-neutral">最近 {{ recentSessions.length }} 条</span>
+                <button type="button" class="ym-btn ym-today" @click="activeViewTab = 'history'">全部台账 →</button>
+              </div>
+            </div>
+            <div v-if="recentSessions.length" class="timeline">
+              <div v-for="(sess, idx) in recentSessions" :key="sess.started_at + idx" class="tl-row">
+                <span class="tl-dot" :class="{ on: sess.running }" aria-hidden="true"></span>
+                <div class="tl-main">
+                  <div class="tl-time">
+                    {{ formatShortTime(sess.started_at) }} → {{ sess.running ? '运行中' : formatShortTime(sess.ended_at) }}
+                  </div>
+                  <div class="tl-sub">{{ sess.via }}</div>
+                </div>
+                <span class="tl-dur">{{ formatDuration(sess.duration_sec) }}</span>
+              </div>
+            </div>
+            <div v-else class="empty-sessions">
+              <p class="form-note">暂无开关机历史记录，主机上线后会自动生成时间线。</p>
+            </div>
+
+            <label class="notify-row toggle-row">
+              <span>开机 / 关机离线时推送告警通知</span>
+              <input
+                type="checkbox"
+                :checked="Boolean(activeDevice.notify_power)"
+                :disabled="togglingNotify"
+                @change="togglePowerNotify(activeDevice, $event.target.checked)"
+              />
+            </label>
+          </SpotlightCard>
+        </section>
+      </template>
+
+      <!-- Full History Analytics Workspace -->
+      <WolHistoryPanel
+        v-else
+        :device="activeDevice"
+        :telemetry="activeTele"
+        :has-agent-data="hasAgentMetrics(activeTele)"
+        :toggling-notify="togglingNotify"
+        :refresh-seq="historyRefreshSeq"
+        @toggle-notify="togglePowerNotify(activeDevice, $event)"
+        @open-agent="openAgentModal($event)"
+      />
     </template>
 
     <!-- Empty State -->
@@ -678,13 +641,16 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Copy, Cpu, Download, Edit3, ExternalLink, HardDrive, Monitor, Plus, Power, Radar, RefreshCw, Server, Terminal, Trash2, X } from 'lucide-vue-next'
+import { Activity, CalendarRange, Copy, Cpu, Download, Edit3, ExternalLink, HardDrive, Monitor, Plus, Power, Radar, RefreshCw, Server, Terminal, Trash2, X } from 'lucide-vue-next'
 import SpotlightCard from '@/components/SpotlightCard.vue'
 import ReportTableScroll from '@/components/ReportTableScroll.vue'
+import HostMetricChart from '@/components/HostMetricChart.vue'
+import WolHistoryPanel from '@/components/WolHistoryPanel.vue'
 import { adminApi } from '@/api/admin'
 import { copyText } from '@/api/clipboard'
 import { routeAccessURL } from '@/api/configuration'
 import { reportDate } from '@/api/reports'
+import { computeBarScaleMax, normalizeLiveSamples } from '@/api/wolHistory'
 import { useGatewayStatus } from '@/composables/useGatewayStatus'
 import { useToast } from '@/composables/useToast'
 import '@/styles/reports.css'
@@ -700,13 +666,9 @@ const statusFilter = ref('all')
 const refreshing = ref(false)
 const lastUpdatedAt = ref('')
 const activeHostId = ref('')
-const nowRef = new Date()
-const selectedYear = ref(nowRef.getFullYear())
-const selectedMonth = ref(nowRef.getMonth() + 1)
-const selectedDate = ref('')
+const activeViewTab = ref('live')
+const historyRefreshSeq = ref(0)
 const togglingNotify = ref(false)
-
-const seriesVisible = reactive({ cpu: true, gpu: true, ram: true })
 
 const editDialog = ref(null)
 const editingId = ref('')
@@ -809,10 +771,24 @@ const activeDevice = computed(() => {
 
 const activeTele = computed(() => (activeDevice.value ? hostTele(activeDevice.value.id) : {}))
 const activeState = computed(() => (activeDevice.value ? deviceState(activeDevice.value) : 'unknown'))
+const liveMetricPoints = computed(() => normalizeLiveSamples(activeTele.value?.samples))
+const weekBars = computed(() => activeTele.value?.bars_7d || [])
+const recentSessions = computed(() => (activeTele.value?.sessions || []).slice(0, 5))
 
-watch(activeHostId, () => {
-  selectedDate.value = ''
+const weekScaleMax = computed(() => computeBarScaleMax(weekBars.value))
+const weekYTicks = computed(() => {
+  const max = weekScaleMax.value
+  const mid = max / 2
+  const fmt = v => (Number.isInteger(v) ? `${v}h` : `${v.toFixed(1)}h`)
+  return [fmt(max), fmt(mid), '0h']
 })
+
+function weekBarHeightPct(bar) {
+  const hours = (Number(bar?.online_seconds) || 0) / 3600
+  if (hours <= 0) return '3%'
+  const pct = Math.max(4, Math.min(100, (hours / weekScaleMax.value) * 100))
+  return `${pct.toFixed(1)}%`
+}
 
 const agentDevice = computed(() => devices.value.find(d => d.id === agentDeviceId.value) || null)
 
@@ -831,152 +807,6 @@ const agentJsonPreview = computed(() => {
     interval_seconds: Number(agentDevice.value.report_interval) || 30
   }, null, 2)
 })
-
-function toLocalDateKey(input) {
-  const d = input instanceof Date ? input : new Date(input)
-  if (Number.isNaN(d.getTime())) return ''
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-const isCurrentMonth = computed(() => {
-  const n = new Date()
-  return selectedYear.value === n.getFullYear() && selectedMonth.value === n.getMonth() + 1
-})
-
-const yearOptions = computed(() => {
-  const curY = new Date().getFullYear()
-  const set = new Set([curY - 2, curY - 1, curY, selectedYear.value])
-  const daily = activeTele.value?.daily || {}
-  for (const k of Object.keys(daily)) {
-    const y = Number(k.slice(0, 4))
-    if (y >= 2020 && y <= curY + 1) set.add(y)
-  }
-  return Array.from(set).sort((a, b) => a - b)
-})
-
-const monthBars = computed(() => {
-  const t = activeTele.value
-  const dailyMap = { ...(t.daily || {}) }
-  for (const b of t.bars_30d || []) {
-    if (b?.date && !dailyMap[b.date]) {
-      dailyMap[b.date] = { date: b.date, online_seconds: b.online_seconds || 0, boot_count: b.boot_count || 0 }
-    }
-  }
-  const y = selectedYear.value
-  const m = selectedMonth.value
-  const days = new Date(y, m, 0).getDate()
-  const todayKey = toLocalDateKey(new Date())
-  const out = []
-  for (let d = 1; d <= days; d++) {
-    const dateKey = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    const stat = dailyMap[dateKey]
-    out.push({
-      day: d,
-      date: dateKey,
-      label: String(d).padStart(2, '0'),
-      online_seconds: Number(stat?.online_seconds || 0),
-      boot_count: Number(stat?.boot_count || 0),
-      isToday: dateKey === todayKey
-    })
-  }
-  return out
-})
-
-const monthSummary = computed(() => {
-  let totalSec = 0
-  let totalBoots = 0
-  for (const b of monthBars.value) {
-    totalSec += b.online_seconds
-    totalBoots += b.boot_count
-  }
-  const label = isCurrentMonth.value
-    ? '本月'
-    : `${selectedYear.value}-${String(selectedMonth.value).padStart(2, '0')}`
-  return { totalSec, totalBoots, label }
-})
-
-const inspectedDayBar = computed(() => {
-  const list = monthBars.value
-  if (!list.length) return null
-  if (selectedDate.value) {
-    const found = list.find(b => b.date === selectedDate.value)
-    if (found) return found
-  }
-  const today = list.find(b => b.isToday)
-  if (today) return today
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i].online_seconds > 0 || list[i].boot_count > 0) return list[i]
-  }
-  return list[0]
-})
-
-const displayedSessions = computed(() => {
-  const list = activeTele.value?.sessions || []
-  if (!selectedDate.value) return list.slice(0, 8)
-  const todayKey = toLocalDateKey(new Date())
-  return list.filter(s => {
-    const startDay = toLocalDateKey(s.started_at)
-    const endDay = s.ended_at ? toLocalDateKey(s.ended_at) : (s.running ? todayKey : '')
-    return startDay === selectedDate.value || endDay === selectedDate.value
-  })
-})
-
-const barScaleMax = computed(() => {
-  let maxHours = 0
-  for (const b of monthBars.value) {
-    const h = Number(b.online_seconds || 0) / 3600
-    if (h > maxHours) maxHours = h
-  }
-  if (maxHours <= 1) return 1
-  if (maxHours <= 2) return 2
-  if (maxHours <= 4) return 4
-  if (maxHours <= 8) return 8
-  if (maxHours <= 12) return 12
-  return 24
-})
-
-const barYTicks = computed(() => {
-  const max = barScaleMax.value
-  const mid = max / 2
-  const fmt = v => (Number.isInteger(v) ? `${v}h` : `${v.toFixed(1)}h`)
-  return [fmt(max), fmt(mid), '0h']
-})
-
-function prevMonth() {
-  selectedDate.value = ''
-  if (selectedMonth.value <= 1) {
-    selectedYear.value -= 1
-    selectedMonth.value = 12
-  } else {
-    selectedMonth.value -= 1
-  }
-}
-
-function nextMonth() {
-  if (isCurrentMonth.value) return
-  selectedDate.value = ''
-  if (selectedMonth.value >= 12) {
-    selectedYear.value += 1
-    selectedMonth.value = 1
-  } else {
-    selectedMonth.value += 1
-  }
-}
-
-function goCurrentMonth() {
-  const n = new Date()
-  selectedYear.value = n.getFullYear()
-  selectedMonth.value = n.getMonth() + 1
-  selectedDate.value = ''
-}
-
-function selectChartDay(bar) {
-  if (!bar?.date) return
-  selectedDate.value = selectedDate.value === bar.date ? '' : bar.date
-}
 
 function linkedURL(device) {
   if (!device.route_id || !gatewayConfig.value) return ''
@@ -1105,36 +935,6 @@ function usageTone(v) {
   return ''
 }
 
-function sparkPoints(samples, key) {
-  const list = samples || []
-  if (list.length < 2) return ''
-  const w = 600
-  const h = 112
-  const padY = 6
-  return list.map((pt, i) => {
-    const x = (i / (list.length - 1)) * w
-    const val = Math.min(100, Math.max(0, Number(pt[key]) || 0))
-    const y = h - padY - (val / 100) * (h - padY * 2)
-    return `${x.toFixed(1)},${y.toFixed(1)}`
-  }).join(' ')
-}
-
-function barHeightPct(bar) {
-  const hours = (Number(bar.online_seconds) || 0) / 3600
-  if (hours <= 0) return '3%'
-  const pct = Math.max(4, Math.min(100, (hours / barScaleMax.value) * 100))
-  return `${pct.toFixed(1)}%`
-}
-
-function barLabelText(bar, idx) {
-  const d = Number(bar.day || (idx + 1))
-  const total = monthBars.value.length
-  if (d === 1 || d === total || (d % 5 === 0 && total - d >= 2)) {
-    return String(d).padStart(2, '0')
-  }
-  return ''
-}
-
 async function loadDevices() {
   error.value = ''
   try {
@@ -1157,6 +957,7 @@ async function refreshTelemetry(showToastOnError = true) {
   try {
     const res = await adminApi.wolHostsTelemetry(controller.signal)
     telemetry.value = res.hosts || {}
+    if (showToastOnError) historyRefreshSeq.value += 1
     const now = new Date()
     lastUpdatedAt.value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
   } catch (err) {
@@ -1424,7 +1225,7 @@ onBeforeUnmount(() => {
 /* Host Switcher */
 .host-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 10px;
 }
 .host-tab {
@@ -1437,7 +1238,7 @@ onBeforeUnmount(() => {
   color: var(--ink);
   cursor: pointer;
   display: grid;
-  gap: 6px;
+  gap: 7px;
   font: inherit;
   min-width: 0;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -1447,10 +1248,23 @@ onBeforeUnmount(() => {
   border-color: var(--brand);
   box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.35), var(--shadow-card);
 }
-.host-tab-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.host-tab-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .host-tab-name { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 13.5px; min-width: 0; }
 .host-name-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.host-tab-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); }
+.host-tab-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+.host-tab-meta > span {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--faint); }
 .status-dot.dot-online { background: var(--ok); box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2); }
 .status-dot.dot-waking { background: var(--brand); box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.22); }
@@ -1487,6 +1301,44 @@ onBeforeUnmount(() => {
 .hero-title h2 { margin: 0; font-size: 16.5px; color: var(--ink); }
 .hero-specs { margin-top: 5px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
 .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; }
+.view-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.view-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--strip-bg);
+  border: 1px solid var(--line);
+  gap: 3px;
+  max-width: 100%;
+}
+.view-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.view-seg-btn:hover { color: var(--ink); }
+.view-seg-btn.active {
+  background: var(--brand);
+  color: #fff;
+}
+.view-tabs-note { font-size: 11.5px; color: var(--muted); }
 
 .wol-icon-box {
   width: 42px;
