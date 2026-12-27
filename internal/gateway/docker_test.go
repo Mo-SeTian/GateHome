@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestDockerManagerMockEngine(t *testing.T) {
@@ -403,4 +405,102 @@ func TestDockerContainersStatsAndComposeActions(t *testing.T) {
 	if err != nil || !stopRes.OK || !stopped {
 		t.Fatalf("ComposeAction stop failed: res=%+v err=%v stopped=%v", stopRes, err, stopped)
 	}
+}
+
+func TestDockerHardeningValidationBodyLimitsAndExecConcurrency(t *testing.T) {
+	tmp := t.TempDir()
+	stacksDir := filepath.Join(tmp, "stacks")
+	composePath := filepath.Join(stacksDir, "demo-app", "compose.yaml")
+	if err := os.MkdirAll(filepath.Dir(composePath), 0o755); err != nil {
+		t.Fatalf("mkdir compose dir: %v", err)
+	}
+	yamlText := "name: demo-app\nservices:\n  web:\n    image: nginx:alpine\n"
+	if err := os.WriteFile(composePath, []byte(yamlText), 0o644); err != nil {
+		t.Fatalf("write compose file: %v", err)
+	}
+
+	mgr := newDockerManager(StoragePaths{Data: tmp})
+	if _, err := mgr.SaveConfig(DockerConfig{Endpoint: "http://127.0.0.1:1", ComposeRoots: []string{stacksDir}}); err != nil {
+		t.Fatalf("SaveConfig failed: %v", err)
+	}
+
+	ctx := context.Background()
+	if _, _, err := mgr.SaveComposeStack(ctx, DockerComposeSaveReq{
+		Project: "--env-file=/etc/passwd",
+		Path:    composePath,
+		YAML:    yamlText,
+	}); err == nil {
+		t.Fatalf("expected SaveComposeStack with existing path to reject invalid project name")
+	}
+
+	if _, err := mgr.ComposeAction(ctx, DockerComposeActionReq{
+		Project: "--bad",
+		Action:  "logs",
+	}); err == nil {
+		t.Fatalf("expected ComposeAction to reject invalid project name")
+	}
+
+	for _, badFile := range []string{".env", "compose.yaml.bak.1"} {
+		if _, err := mgr.ComposeAction(ctx, DockerComposeActionReq{
+			Project: "demo-app",
+			Path:    filepath.Join(stacksDir, "demo-app", badFile),
+			Action:  "logs",
+		}); err == nil {
+			t.Fatalf("expected ComposeAction to reject disallowed compose filename %q", badFile)
+		}
+	}
+
+	// Body size limits return HTTP 413.
+	a := &Admin{docker: mgr}
+	oversizedCfg := `{"endpoint":"http://127.0.0.1:2375","pull_proxy":"` + strings.Repeat("a", int(maxDockerJSONBytes)+64) + `"}`
+	reqCfg := httptest.NewRequest(http.MethodPut, "/api/docker/config", strings.NewReader(oversizedCfg))
+	recCfg := httptest.NewRecorder()
+	a.handleDockerPutConfig(recCfg, reqCfg)
+	if recCfg.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("handleDockerPutConfig oversized body: got status %d, want 413", recCfg.Code)
+	}
+
+	oversizedCompose := `{"yaml":"` + strings.Repeat("a", int(maxDockerComposeBytes)+64) + `"}`
+	reqCompose := httptest.NewRequest(http.MethodPost, "/api/docker/compose/validate", strings.NewReader(oversizedCompose))
+	recCompose := httptest.NewRecorder()
+	a.handleDockerValidateCompose(recCompose, reqCompose)
+	if recCompose.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("handleDockerValidateCompose oversized body: got status %d, want 413", recCompose.Code)
+	}
+
+	// Concurrent touch/get/cleanup on exec sessions must not race.
+	sess := &dockerExecSession{
+		id:         "sess-race",
+		lastActive: time.Now(),
+	}
+	mgr.execSessions = map[string]*dockerExecSession{sess.id: sess}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				mgr.touchExecSession(sess)
+			}
+		}()
+	}
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				_, _ = mgr.getExecSession(sess.id)
+			}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				mgr.cleanupStaleExecSessions()
+			}
+		}()
+	}
+	wg.Wait()
 }

@@ -201,6 +201,15 @@ func (m *dockerManager) getExecSession(sid string) (*dockerExecSession, bool) {
 	return sess, ok
 }
 
+func (m *dockerManager) touchExecSession(sess *dockerExecSession) {
+	if sess == nil {
+		return
+	}
+	m.execMu.Lock()
+	sess.lastActive = time.Now()
+	m.execMu.Unlock()
+}
+
 func (m *dockerManager) WriteExecInput(sid, data string) error {
 	sess, ok := m.getExecSession(sid)
 	if !ok {
@@ -285,7 +294,7 @@ func (m *dockerManager) StreamExecOutput(ctx context.Context, sid string, onChun
 	for {
 		n, err := sess.reader.Read(buf)
 		if n > 0 {
-			sess.lastActive = time.Now()
+			m.touchExecSession(sess)
 			// Replace invalid UTF-8 bytes cleanly so JSON marshaling never fails.
 			chunk := string(bytes.ToValidUTF8(buf[:n], []byte("?")))
 			onChunk(chunk)

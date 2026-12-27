@@ -67,6 +67,12 @@ func TestSecurityAuditAllAdminEndpointsRequireSession(t *testing.T) {
 		{"POST", "/api/maintenance/check-online-update"}, {"POST", "/api/maintenance/download-online-update"}, {"POST", "/api/maintenance/apply-online-update"}, {"GET", "/api/maintenance/online-update-status"},
 		{"POST", "/api/service-discovery"}, {"GET", "/api/service-discovery/missing"}, {"POST", "/api/service-discovery/missing/cancel"}, {"GET", "/api/service-discovery/missing/icon/80"},
 		{"POST", "/api/route-images/upload"}, {"POST", "/api/route-images/import"}, {"GET", "/api/route-images/missing"}, {"HEAD", "/api/route-images/missing"},
+		{"GET", "/api/docker/status"}, {"GET", "/api/docker/config"}, {"GET", "/api/docker/containers"}, {"GET", "/api/docker/compose"},
+		{"POST", "/api/docker/compose/action"}, {"POST", "/api/docker/proxy/apply"}, {"POST", "/api/docker/host/install"},
+		{"GET", "/api/topology"}, {"PUT", "/api/topology"}, {"POST", "/api/topology/ai"},
+		{"GET", "/api/wol/devices"}, {"POST", "/api/wol/devices"}, {"GET", "/api/wol/hosts/telemetry"},
+		{"GET", "/api/wol/hosts/test/history"}, {"GET", "/api/wol/hosts/test/history/export"}, {"POST", "/api/wol/devices/test/agent-token"},
+		{"GET", "/api/config/snapshots"}, {"POST", "/api/config/snapshots/test/rollback"},
 	}
 	for _, endpoint := range endpoints {
 		for _, value := range []string{"", "TEST_ONLY_FORGED_SESSION", strings.Repeat("0", 64)} {

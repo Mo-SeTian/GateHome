@@ -2,12 +2,43 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
+
+const (
+	maxDockerJSONBytes    int64 = 128 << 10
+	maxDockerComposeBytes int64 = 1 << 20
+)
+
+func decodeDockerJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64, allowEOF bool, errMsg string) bool {
+	if r.Body == nil {
+		if allowEOF {
+			return true
+		}
+		apiError(w, http.StatusBadRequest, errMsg)
+		return false
+	}
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(dst)
+	if err == nil {
+		return true
+	}
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		apiError(w, http.StatusRequestEntityTooLarge, "请求体超过大小限制")
+		return false
+	}
+	if allowEOF && errors.Is(err, io.EOF) {
+		return true
+	}
+	apiError(w, http.StatusBadRequest, errMsg)
+	return false
+}
 
 func extendDockerWriteDeadline(w http.ResponseWriter) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
@@ -73,8 +104,7 @@ func (a *Admin) handleDockerGetConfig(w http.ResponseWriter, r *http.Request) {
 
 func (a *Admin) handleDockerPutConfig(w http.ResponseWriter, r *http.Request) {
 	var cfg DockerConfig
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
-		apiError(w, 400, "无效的 Docker 配置 JSON")
+	if !decodeDockerJSON(w, r, &cfg, maxDockerJSONBytes, false, "无效的 Docker 配置 JSON") {
 		return
 	}
 	saved, err := a.docker.SaveConfig(cfg)
@@ -89,7 +119,9 @@ func (a *Admin) handleDockerTest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Endpoint string `json:"endpoint"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if !decodeDockerJSON(w, r, &body, maxDockerJSONBytes, true, "无效的 Docker 测试请求") {
+		return
+	}
 	jsonResponse(w, 200, a.docker.Status(r.Context(), body.Endpoint))
 }
 
@@ -97,8 +129,7 @@ func (a *Admin) handleDockerTestProxy(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ProxyURL string `json:"proxy_url"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		apiError(w, 400, "无效的代理测试请求")
+	if !decodeDockerJSON(w, r, &body, maxDockerJSONBytes, false, "无效的代理测试请求") {
 		return
 	}
 	jsonResponse(w, 200, a.docker.TestNetworkProxy(r.Context(), body.ProxyURL))
@@ -107,8 +138,7 @@ func (a *Admin) handleDockerTestProxy(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) handleDockerApplyProxy(w http.ResponseWriter, r *http.Request) {
 	extendDockerWriteDeadline(w)
 	var req DockerProxyApplyReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apiError(w, 400, "无效的 Docker 代理配置请求")
+	if !decodeDockerJSON(w, r, &req, maxDockerJSONBytes, false, "无效的 Docker 代理配置请求") {
 		return
 	}
 	res, err := a.docker.ApplyDaemonProxy(r.Context(), req)
@@ -150,8 +180,7 @@ func (a *Admin) handleDockerInspectContainer(w http.ResponseWriter, r *http.Requ
 func (a *Admin) handleDockerCreateContainer(w http.ResponseWriter, r *http.Request) {
 	extendDockerWriteDeadline(w)
 	var req DockerContainerCreateReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apiError(w, 400, "无效的容器创建参数")
+	if !decodeDockerJSON(w, r, &req, maxDockerJSONBytes, false, "无效的容器创建参数") {
 		return
 	}
 	id, err := a.docker.CreateContainer(r.Context(), req)
@@ -166,8 +195,7 @@ func (a *Admin) handleDockerRecreateContainer(w http.ResponseWriter, r *http.Req
 	extendDockerWriteDeadline(w)
 	id := strings.TrimSpace(r.PathValue("id"))
 	var req DockerContainerCreateReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apiError(w, 400, "无效的容器重建参数")
+	if !decodeDockerJSON(w, r, &req, maxDockerJSONBytes, false, "无效的容器重建参数") {
 		return
 	}
 	newID, err := a.docker.RecreateContainer(r.Context(), id, req)
@@ -225,7 +253,9 @@ func (a *Admin) handleDockerUpgradeContainer(w http.ResponseWriter, r *http.Requ
 func (a *Admin) handleDockerExecStart(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	var req DockerExecStartReq
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeDockerJSON(w, r, &req, maxDockerJSONBytes, true, "无效的终端启动参数") {
+		return
+	}
 	res, err := a.docker.StartExecSession(r.Context(), id, req)
 	if err != nil {
 		apiError(w, 400, err.Error())
@@ -266,8 +296,7 @@ func (a *Admin) handleDockerExecInput(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Data string `json:"data"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		apiError(w, 400, "无效的输入数据")
+	if !decodeDockerJSON(w, r, &body, maxDockerJSONBytes, false, "无效的输入数据") {
 		return
 	}
 	if err := a.docker.WriteExecInput(sid, body.Data); err != nil {
@@ -283,8 +312,7 @@ func (a *Admin) handleDockerExecResize(w http.ResponseWriter, r *http.Request) {
 		Cols int `json:"cols"`
 		Rows int `json:"rows"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		apiError(w, 400, "无效的终端尺寸参数")
+	if !decodeDockerJSON(w, r, &body, maxDockerJSONBytes, false, "无效的终端尺寸参数") {
 		return
 	}
 	if err := a.docker.ResizeExecSession(r.Context(), sid, body.Cols, body.Rows); err != nil {
@@ -353,8 +381,7 @@ func (a *Admin) handleDockerReadComposeFile(w http.ResponseWriter, r *http.Reque
 func (a *Admin) handleDockerSaveCompose(w http.ResponseWriter, r *http.Request) {
 	extendDockerWriteDeadline(w)
 	var req DockerComposeSaveReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apiError(w, 400, "无效的 Compose 配置请求")
+	if !decodeDockerJSON(w, r, &req, maxDockerComposeBytes, false, "无效的 Compose 配置请求") {
 		return
 	}
 	file, msg, err := a.docker.SaveComposeStack(r.Context(), req)
@@ -369,8 +396,7 @@ func (a *Admin) handleDockerValidateCompose(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		YAML string `json:"yaml"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		apiError(w, 400, "无效的请求体")
+	if !decodeDockerJSON(w, r, &body, maxDockerComposeBytes, false, "无效的请求体") {
 		return
 	}
 	doc, err := ValidateComposeYAML(body.YAML)
@@ -388,8 +414,7 @@ func (a *Admin) handleDockerValidateCompose(w http.ResponseWriter, r *http.Reque
 func (a *Admin) handleDockerComposeAction(w http.ResponseWriter, r *http.Request) {
 	extendDockerWriteDeadline(w)
 	var req DockerComposeActionReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apiError(w, 400, "无效的 Compose 操作参数")
+	if !decodeDockerJSON(w, r, &req, maxDockerJSONBytes, false, "无效的 Compose 操作参数") {
 		return
 	}
 	res, err := a.docker.ComposeAction(r.Context(), req)
@@ -435,8 +460,7 @@ func (a *Admin) handleDockerPullImage(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Image string `json:"image"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		apiError(w, 400, "无效的镜像拉取请求")
+	if !decodeDockerJSON(w, r, &body, maxDockerJSONBytes, false, "无效的镜像拉取请求") {
 		return
 	}
 	if a.docker.GetConfig().ReadOnly {
@@ -518,8 +542,7 @@ func (a *Admin) handleDockerCreateNetwork(w http.ResponseWriter, r *http.Request
 		Name   string `json:"name"`
 		Driver string `json:"driver"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		apiError(w, 400, "无效的网络参数")
+	if !decodeDockerJSON(w, r, &body, maxDockerJSONBytes, false, "无效的网络参数") {
 		return
 	}
 	if err := a.docker.CreateNetwork(r.Context(), body.Name, body.Driver); err != nil {
@@ -558,8 +581,7 @@ func (a *Admin) handleDockerRemoveVolume(w http.ResponseWriter, r *http.Request)
 
 func (a *Admin) handleDockerHostInstall(w http.ResponseWriter, r *http.Request) {
 	var req DockerInstallReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		apiError(w, 400, "无效的安装参数")
+	if !decodeDockerJSON(w, r, &req, maxDockerJSONBytes, false, "无效的安装参数") {
 		return
 	}
 	if err := a.docker.StartHostInstall(req); err != nil {

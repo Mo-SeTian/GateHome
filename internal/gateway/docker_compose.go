@@ -338,6 +338,9 @@ func (m *dockerManager) SaveComposeStack(ctx context.Context, req DockerComposeS
 			project = filepath.Base(filepath.Dir(targetPath))
 		}
 	}
+	if !validProjectName.MatchString(project) {
+		return DockerComposeFilePayload{}, "", errors.New("项目名称仅支持字母、数字、点、短横线与下划线")
+	}
 
 	dir := filepath.Dir(targetPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -527,6 +530,15 @@ func (m *dockerManager) ComposeAction(ctx context.Context, req DockerComposeActi
 	if project == "" {
 		return DockerComposeActionRes{}, errors.New("缺少 Compose 项目名称")
 	}
+	if !validProjectName.MatchString(project) {
+		return DockerComposeActionRes{}, errors.New("项目名称仅支持字母、数字、点、短横线与下划线")
+	}
+	if filePath != "" {
+		filePath = filepath.Clean(filePath)
+		if !isAllowedComposeFilename(filepath.Base(filePath)) || filepath.Base(filePath) == ".env" {
+			return DockerComposeActionRes{}, errors.New("文件名必须为 compose.yaml / compose.yml / docker-compose.yaml / docker-compose.yml")
+		}
+	}
 	if action != "logs" && m.GetConfig().ReadOnly {
 		return DockerComposeActionRes{}, errors.New("当前 Docker 管理处于只读模式，禁止执行编排操作")
 	}
@@ -543,7 +555,8 @@ func (m *dockerManager) ComposeAction(ctx context.Context, req DockerComposeActi
 
 	// Prefer native `docker compose` CLI when file path is valid & within whitelist on Linux host.
 	cfg := m.GetConfig()
-	canCLI := !detectInContainer() && strings.HasPrefix(cfg.Endpoint, "unix://") && filePath != "" && m.isPathWithinComposeRoots(filePath)
+	validComposeFile := filePath != "" && isAllowedComposeFilename(filepath.Base(filePath)) && filepath.Base(filePath) != ".env" && m.isPathWithinComposeRoots(filePath)
+	canCLI := !detectInContainer() && strings.HasPrefix(cfg.Endpoint, "unix://") && validComposeFile
 	if canCLI {
 		if _, err := exec.LookPath("docker"); err == nil && exec.Command("docker", "compose", "version").Run() == nil {
 			var cliArgs []string
@@ -607,7 +620,7 @@ func (m *dockerManager) ComposeAction(ctx context.Context, req DockerComposeActi
 		}
 	}
 	if len(targets) == 0 {
-		if (action == "up" || action == "pull_up") && filePath != "" && m.isPathWithinComposeRoots(filePath) {
+		if (action == "up" || action == "pull_up") && validComposeFile {
 			f, err := m.ReadComposeFile(filePath)
 			if err != nil {
 				return DockerComposeActionRes{}, err
